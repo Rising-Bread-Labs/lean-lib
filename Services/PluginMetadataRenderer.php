@@ -6,7 +6,7 @@ namespace Leantime\Plugins\LeanLib\Services;
 final class PluginMetadataRenderer
 {
     /** @return array<string,mixed> */
-    public function fromPluginFolder(string $pluginFolder): array
+    public function fromPluginFolder(string $pluginFolder, ?string $format = null): array
     {
         if (! preg_match('/^[a-zA-Z0-9_.-]{1,100}$/', $pluginFolder)
             || basename($pluginFolder) !== $pluginFolder
@@ -16,50 +16,57 @@ final class PluginMetadataRenderer
         if ($pluginRoot === false || ! is_dir($pluginRoot)) return [];
         $pluginPath = realpath($pluginRoot.DIRECTORY_SEPARATOR.$pluginFolder);
         if ($pluginPath === false || ! str_starts_with($pluginPath, $pluginRoot.DIRECTORY_SEPARATOR)) return [];
-        $composerPath = realpath($pluginPath.DIRECTORY_SEPARATOR.'composer.json');
-        if ($composerPath === false || ! str_starts_with($composerPath, $pluginPath.DIRECTORY_SEPARATOR)) return [];
+        $composerPath = PluginComposerMetadata::path($pluginPath, $pluginFolder, $format);
+        if ($composerPath === null) return [];
 
         try {
-            $composer = json_decode((string) @file_get_contents($composerPath), true, 512, JSON_THROW_ON_ERROR);
+            $composer = json_decode((string) @file_get_contents($composerPath), false, 512, JSON_THROW_ON_ERROR);
         } catch (\Throwable) {
             return [];
         }
-        if (! is_array($composer)) return [];
+        if (! $composer instanceof \stdClass) return [];
 
-        $authors = [];
-        foreach (is_array($composer['authors'] ?? null) ? $composer['authors'] : [] as $author) {
-            if (! is_array($author) || ! is_string($author['name'] ?? null) || trim($author['name']) === '') continue;
-            $email = is_string($author['email'] ?? null) && filter_var(trim($author['email']), FILTER_VALIDATE_EMAIL)
-                ? trim($author['email']) : null;
-            $profile = $this->webUrl($author['homepage'] ?? null);
-            $authors[] = ['name' => trim($author['name']), 'email' => $email, 'homepage' => $profile];
-        }
-
-        $support = is_array($composer['support'] ?? null) ? $composer['support'] : [];
-        $supportUrl = $this->firstWebUrl($support['issues'] ?? null, $support['docs'] ?? null, $support['forum'] ?? null);
-        $funding = $composer['funding'] ?? [];
+        $authors = $this->normalizeAuthors(is_array($composer->authors ?? null) ? $composer->authors : []);
+        $support = $composer->support ?? null;
+        $supportUrl = $this->firstWebUrl($support->issues ?? null, $support->docs ?? null, $support->forum ?? null);
+        $funding = $composer->funding ?? [];
         $fundingLinks = is_array($funding) ? $funding : [$funding];
         $contributionsUrl = null;
         foreach ($fundingLinks as $fundingLink) {
-            $candidate = is_array($fundingLink) ? ($fundingLink['url'] ?? null) : $fundingLink;
+            $candidate = is_object($fundingLink) ? ($fundingLink->url ?? null) : $fundingLink;
             $contributionsUrl = $this->webUrl($candidate);
             if ($contributionsUrl !== null) break;
         }
 
-        $license = $composer['license'] ?? null;
+        $license = $composer->license ?? null;
         if (is_array($license)) $license = implode(', ', array_filter($license, 'is_string'));
 
         return [
-            'title' => $this->text($composer['name'] ?? null),
-            'description' => $this->text($composer['description'] ?? null),
-            'version' => $this->text($composer['version'] ?? null),
+            'title' => $this->text($composer->name ?? null),
+            'description' => $this->text($composer->description ?? null),
+            'version' => $this->text($composer->version ?? null),
             'authors' => $authors,
             'emails' => array_values(array_filter(array_column($authors, 'email'))),
             'license' => $this->text($license),
-            'sourceUrl' => $this->webUrl($support['source'] ?? null),
-            'homepage' => $this->webUrl($composer['homepage'] ?? null),
+            'sourceUrl' => $this->webUrl($support->source ?? null),
+            'homepage' => $this->webUrl($composer->homepage ?? null),
             'supportUrl' => $supportUrl,
             'contributionsUrl' => $contributionsUrl,
+        ];
+    }
+
+    /** Use the package header when available, with a public registration fallback. */
+    public function fromManagerPlugin(object $plugin): array
+    {
+        $folder = is_string($plugin->foldername ?? null) ? $plugin->foldername : null;
+        $format = $plugin->format ?? (isset($plugin->id) ? 'folder' : null);
+        $metadata = $folder === null ? [] : $this->fromPluginFolder($folder, is_string($format) ? $format : null);
+
+        // Leantime's registration license is an activation key.
+        return ['pluginFolder' => $folder] + $metadata + [
+            'version' => $plugin->version ?? null,
+            'authors' => $plugin->authors ?? [],
+            'homepage' => $plugin->homepage ?? null,
         ];
     }
 
@@ -73,7 +80,23 @@ final class PluginMetadataRenderer
 
     private function normalize(array $metadata): array
     {
-        $authors = $metadata['authors'] ?? [];
+        $license = $metadata['license'] ?? null;
+        if (is_array($license)) $license = implode(', ', array_filter($license, 'is_string'));
+
+        return [
+            'pluginFolder' => $this->text($metadata['pluginFolder'] ?? null),
+            'version' => $this->text($metadata['version'] ?? null),
+            'authors' => $this->normalizeAuthors($metadata['authors'] ?? []),
+            'license' => $this->text($license),
+            'homepage' => $this->webUrl($metadata['homepage'] ?? null),
+            'sourceUrl' => $this->webUrl($metadata['sourceUrl'] ?? null),
+            'supportUrl' => $this->webUrl($metadata['supportUrl'] ?? null),
+            'contributionsUrl' => $this->webUrl($metadata['contributionsUrl'] ?? null),
+        ];
+    }
+
+    private function normalizeAuthors(mixed $authors): array
+    {
         if (is_string($authors)) $authors = json_decode($authors, true) ?: [];
         if (is_object($authors)) $authors = (array) $authors;
         if (! is_array($authors)) $authors = [];
@@ -91,19 +114,7 @@ final class PluginMetadataRenderer
             ];
         }
 
-        $license = $metadata['license'] ?? null;
-        if (is_array($license)) $license = implode(', ', array_filter($license, 'is_string'));
-
-        return [
-            'pluginFolder' => $this->text($metadata['pluginFolder'] ?? null),
-            'version' => $this->text($metadata['version'] ?? null),
-            'authors' => $normalizedAuthors,
-            'license' => $this->text($license),
-            'homepage' => $this->webUrl($metadata['homepage'] ?? null),
-            'sourceUrl' => $this->webUrl($metadata['sourceUrl'] ?? null),
-            'supportUrl' => $this->webUrl($metadata['supportUrl'] ?? null),
-            'contributionsUrl' => $this->webUrl($metadata['contributionsUrl'] ?? null),
-        ];
+        return $normalizedAuthors;
     }
 
     private function firstWebUrl(mixed ...$values): ?string
@@ -117,8 +128,9 @@ final class PluginMetadataRenderer
 
     private function webUrl(mixed $value): ?string
     {
-        if (! is_string($value) || filter_var($value, FILTER_VALIDATE_URL) === false) return null;
-        return in_array(strtolower((string) parse_url($value, PHP_URL_SCHEME)), ['http', 'https'], true) ? $value : null;
+        $url = $this->text($value);
+        if ($url === null || filter_var($url, FILTER_VALIDATE_URL) === false) return null;
+        return in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true) ? $url : null;
     }
 
     private function text(mixed $value): ?string

@@ -77,6 +77,8 @@ Each entry needs a stable, unique provider-prefixed `id`, a non-empty `label`, a
 
 Enabled providers may contribute an optional fragment to their selected entry in **Company Settings → Integrations** through `leantime.plugins.leantimelib.pluginManager.settings` (Plugin Manager Content API v1). The Library supplies the plugin list, Composer metadata, status, and lifecycle controls. This hook adds provider-owned detail/settings content inside the selected plugin card; it does not replace the provider's route or move its save/action ownership into the Library.
 
+The manager uses Leantime's inventory for list names, descriptions, and status. The manager and shared settings header both support public Composer metadata from folder or PHAR packages. For registered plugins, the manager, enablement preflight, and metadata refresh follow Leantime's recorded package format. Discovery and settings headers that only have a folder name look for a loose manifest first, then a PHAR. Keep one package format per plugin directory so these paths use the same manifest. When package metadata is unavailable, the manager can show the registered version, authors, and homepage. Use a JSON array for Composer authors, with one object per author and an explicit `email` string for each entry, for installation, enablement preflight, and metadata refresh. An empty author array or email string is allowed.
+
 ```php
 use Leantime\Core\Events\EventDispatcher;
 

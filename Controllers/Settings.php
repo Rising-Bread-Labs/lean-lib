@@ -406,7 +406,7 @@ class Settings extends Controller
             }
             $folder = $selected->foldername;
             if ($action === 'enable') {
-                $check = app(PluginPreflight::class)->inspect($folder);
+                $check = app(PluginPreflight::class)->inspectRegisteredPlugin($selected);
                 if (!$check['valid']) {
                     $this->tpl->setNotification('Plugin metadata preflight failed: '.implode(' ', $check['errors']), 'error');
                     return $this->managerRedirect($folder);
