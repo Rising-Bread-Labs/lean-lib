@@ -1,0 +1,8 @@
+{
+  "name": "leanlib-smoke-render-failure",
+  "description": "Disposable smoke fixture with a failing manager renderer.",
+  "version": "1.0.0",
+  "homepage": "",
+  "authors": [{"name": "Smoke Author", "email": ""}],
+  "type": "leantime-plugin"
+}

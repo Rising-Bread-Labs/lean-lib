@@ -536,7 +536,9 @@
             place(dragged, destination);
             draggedChanged = true;
         });
-        workspace.addEventListener('drop', function (event) { if (event.target.closest('[data-library-zone]')) event.preventDefault(); });
+        workspace.addEventListener('drop', function (event) {
+            if (event.target.closest('[data-library-zone], [data-todo-generic-region]')) event.preventDefault();
+        });
         workspace.addEventListener('click', function (event) {
             const contentParkButton = event.target.closest('[data-todo-content-park]');
             if (contentParkButton) {
@@ -546,9 +548,16 @@
                 if (currentRegion === 'parked') {
                     const tabId = item.dataset.returnTab || item.dataset.defaultTab || 'ticketdetails';
                     const regionId = item.dataset.returnRegion || item.dataset.defaultRegion || 'content';
-                    const destination = workspace.querySelector('[data-todo-generic-region="' + CSS.escape(tabId + ':' + regionId) + '"]');
-                    if (destination) destination.appendChild(item);
-                    item.dataset.widgetTab = tabId;
+                    const target = [tabId + ':' + regionId, item.dataset.defaultTab + ':' + item.dataset.defaultRegion];
+                    const activeTabs = new Set(Array.from(workspace.querySelectorAll('[data-library-zone="tabs"] > [data-widget-kind="tabs"]'), (tab) => tab.dataset.widgetId));
+                    const destinations = Array.from(workspace.querySelectorAll('[data-todo-generic-region]'))
+                        .filter((region) => activeTabs.has(region.dataset.todoGenericRegion.split(':')[0]));
+                    const destination = target.map((key) => destinations.find((region) => region.dataset.todoGenericRegion === key)).find(Boolean)
+                        || destinations.find((region) => item.dataset.placement === 'any' || region.dataset.todoGenericRegion.split(':')[1] === item.dataset.defaultRegion);
+                    if (!destination) return;
+                    destination.appendChild(item);
+                    [item.dataset.widgetTab, item.dataset.returnRegion] = destination.dataset.todoGenericRegion.split(':');
+                    item.dataset.returnTab = item.dataset.widgetTab;
                     contentParkButton.textContent = '×';
                 } else {
                     const [tabId, regionId] = currentRegion.split(':');

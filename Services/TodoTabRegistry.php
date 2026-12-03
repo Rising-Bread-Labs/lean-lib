@@ -165,13 +165,19 @@ class TodoTabRegistry
 
     public function setProjectLayout(int $projectId, array $requestedOrder, array $visibleIds): bool
     {
-        if ($projectId < 1) return false;
+        return $this->saveProjectLayout($projectId, $requestedOrder, $visibleIds) === true;
+    }
+
+    /** Returns null for invalid input and false when storage rejects the write. */
+    public function saveProjectLayout(int $projectId, array $requestedOrder, array $visibleIds): ?bool
+    {
+        if ($projectId < 1 || $visibleIds === []) return null;
         $tabs = $this->getTabs(null, true);
         $available = array_column($tabs, 'id');
+        $visibleIds = array_values(array_intersect($available, array_filter($visibleIds, 'is_string')));
+        if ($visibleIds === []) return null;
         $order = $this->normalizeOrder($requestedOrder, $available);
         $defaults = array_column($tabs, 'id');
-        $visibleIds = array_values(array_intersect($available, array_filter($visibleIds, 'is_string')));
-        if ($visibleIds === []) return false;
         $defaultVisible = array_column(array_filter($tabs, static fn (array $tab): bool => $tab['defaultEnabled']), 'id');
         $layout = [];
         if ($order !== $defaults) $layout['order'] = $order;

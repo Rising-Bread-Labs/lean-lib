@@ -33,9 +33,23 @@
             if (link) headers.set(link.getAttribute('href').slice(1), item);
         });
 
-        const orderedHeaders = order.map((id) => headers.get(id)).filter(Boolean);
+        const panels = new Map();
+        Array.from(container.children).forEach((child) => {
+            if (child.id) panels.set(child.id, child);
+        });
+
+        const hasRenderedTab = (id) => headers.has(id) && panels.has(id);
+        const visibleOrder = [...new Set(order.filter(hasRenderedTab))];
+        if (!visibleOrder.length) {
+            // Saved tabs may be absent for this viewer, such as Timesheet for read-only users.
+            const fallback = hasRenderedTab('ticketdetails') ? 'ticketdetails' : Array.from(headers.keys()).find(hasRenderedTab);
+            if (fallback === undefined) return;
+            visibleOrder.push(fallback);
+        }
+
+        const orderedHeaders = visibleOrder.map((id) => headers.get(id));
         headers.forEach((item, id) => {
-            const visible = order.includes(id);
+            const visible = visibleOrder.includes(id);
             setLayoutHidden(item, !visible);
             if (!visible) orderedHeaders.push(item);
         });
@@ -43,13 +57,9 @@
             if (list.children[index] !== item) list.insertBefore(item, list.children[index] || null);
         });
 
-        const panels = new Map();
-        Array.from(container.children).forEach((child) => {
-            if (child.id) panels.set(child.id, child);
-        });
-        const orderedPanels = order.map((id) => panels.get(id)).filter(Boolean);
+        const orderedPanels = visibleOrder.map((id) => panels.get(id));
         panels.forEach((panel, id) => {
-            const visible = order.includes(id);
+            const visible = visibleOrder.includes(id);
             setLayoutHidden(panel, !visible);
             if (!visible) orderedPanels.push(panel);
         });
@@ -69,8 +79,8 @@
                 const tabs = window.jQuery(container);
                 if (tabs.data('ui-tabs')) {
                     tabs.tabs('refresh');
-                    if (order.length) tabs.tabs('option', 'active', activeId && order.includes(activeId) ? order.indexOf(activeId) : 0);
-                    else tabs.tabs('option', 'active', false);
+                    const activeIndex = visibleOrder.indexOf(activeId);
+                    tabs.tabs('option', 'active', activeIndex >= 0 ? activeIndex : 0);
                 }
             } catch (error) {
                 console.warn('[LeanLib todo layout] Could not refresh the tab widget.', error);

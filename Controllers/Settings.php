@@ -18,6 +18,7 @@ use Leantime\Plugins\LeanLib\Services\GuiSurfaceRegistry;
 use Leantime\Plugins\LeanLib\Services\SettingsPage;
 use Leantime\Plugins\LeanLib\Services\SettingsPageBlock;
 use Leantime\Plugins\LeanLib\Services\PluginPreflight;
+use Leantime\Plugins\LeanLib\Services\PluginManagerLocation;
 use Throwable;
 
 class Settings extends Controller
@@ -330,9 +331,8 @@ class Settings extends Controller
         $installed = is_array($installed) ? $installed : [];
         $preflight = app(PluginPreflight::class);
         $discovered = $preflight->discover($plugins, $installed);
-        $layout = app(\Leantime\Plugins\LeanLib\Services\CompanySettingsEditor::class)->layout();
         $content = view()->file(__DIR__.'/../Templates/integrations.blade.php', [
-            'layout' => $layout,
+            'managerStandalone' => true,
             'installedPlugins' => $installed,
             'newPlugins' => $discovered,
             'pluginPreflight' => $preflight->checksForDisabled($installed),
@@ -414,8 +414,12 @@ class Settings extends Controller
             }
         }
 
+        $successfulAction = null;
         try {
             $result = $plugins->performPluginAction($action, $id);
+            if (($result[1] ?? null) === 'success') {
+                $successfulAction = $action;
+            }
             if (is_array($result) && isset($result[1]) && $result[1] === 'error') {
                 $this->tpl->setNotification((string) ($result[0] ?? 'The plugin action failed.'), 'error');
             } else {
@@ -432,12 +436,15 @@ class Settings extends Controller
             $this->tpl->setNotification('Leantime could not complete this plugin action. Check the application log.', 'error');
         }
 
-        return $this->managerRedirect($folder);
+        $nativeReturn = PluginManagerLocation::nativeAfterSelfAction($folder, $successfulAction);
+
+        return $nativeReturn === null ? $this->managerRedirect($folder) : Frontcontroller::redirect($nativeReturn);
     }
 
     private function managerRedirect(string $folder): mixed
     {
-        $query = $folder !== '' ? '?'.http_build_query(['libraryPlugin' => $folder]) : '';
-        return Frontcontroller::redirect(rtrim(BASE_URL, '/').'/setting/editCompanySettings'.$query.'#integrations');
+        $standalone = request()->query('returnTo') === 'standalone';
+
+        return Frontcontroller::redirect(PluginManagerLocation::page($standalone, $folder));
     }
 }

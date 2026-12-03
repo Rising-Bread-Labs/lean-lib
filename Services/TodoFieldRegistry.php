@@ -60,12 +60,8 @@ class TodoFieldRegistry
 
     public function getLayout(?int $projectId = null): array
     {
-        $value = $projectId && $projectId > 0
-            ? $this->settings->getSetting('projectsettings.'.$projectId.self::PROJECT_SUFFIX, null)
-            : null;
-        if (! is_string($value) || $value === '') $value = $this->settings->getSetting(self::SETTING, null);
-        $saved = is_string($value) ? json_decode($value, true) : null;
-        $saved = is_array($saved) ? $saved : [];
+        $saved = $projectId && $projectId > 0 ? $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) : null;
+        $saved ??= $this->readLayout(self::SETTING) ?? [];
         $available = $this->fields($projectId);
         $zones = ['main', 'sidebar', 'auxiliary', 'hidden'];
         $layout = array_fill_keys($zones, []);
@@ -132,9 +128,14 @@ class TodoFieldRegistry
 
     public function hasProjectOverride(int $projectId): bool
     {
-        if ($projectId < 1) return false;
-        $value = $this->settings->getSetting('projectsettings.'.$projectId.self::PROJECT_SUFFIX, null);
-        return is_string($value) && $value !== '' && is_array(json_decode($value, true));
+        return $projectId > 0 && $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) !== null;
+    }
+
+    private function readLayout(string $key): ?array
+    {
+        $value = $this->settings->getSetting($key, null);
+        $decoded = is_string($value) ? json_decode($value, true) : null;
+        return is_array($decoded) ? $decoded : null;
     }
 
     public function saveLayout(array $layout, ?int $projectId = null): bool
