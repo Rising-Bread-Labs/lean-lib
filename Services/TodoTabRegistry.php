@@ -35,12 +35,13 @@ class TodoTabRegistry
         $projectId = is_object($ticket) ? (int) ($ticket->projectId ?? 0) : null;
         $tabWidgets = $this->getTabWidgets($projectId);
         $fields = app(TodoFieldRegistry::class)->getRenderedLayout($projectId, $tabWidgets);
+        $contentWidgets = app(TodoWidgetRegistry::class)->layout($ticket);
         $layout = [
             'tabs' => array_column($this->getTabs($ticket), 'id'),
             'fields' => $fields,
             'sidebarSections' => app(TodoSidebarSectionRegistry::class)->definitions(),
             'tabWidgets' => $tabWidgets,
-            'contentWidgets' => app(TodoWidgetRegistry::class)->layout($ticket),
+            'contentWidgets' => ['regions' => $contentWidgets['regions']],
         ];
         $layoutJson = json_encode($layout, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
         echo '<li class="leantimelib-todo-layout-order" data-layout="'.htmlspecialchars($layoutJson, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'" hidden aria-hidden="true"></li>';
