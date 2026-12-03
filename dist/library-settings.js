@@ -896,19 +896,6 @@
             return link ? new URL(link.getAttribute('href'), baseUrl).searchParams.get('libraryPlugin') : null;
         }
 
-        function setSelectedPlugin(folder) {
-            let selectedLink = null;
-            manager.querySelectorAll('.lt-library-manager__plugin').forEach(function (link) {
-                const selected = folder !== null && pluginFolder(link, window.location.href) === folder;
-                link.classList.toggle('is-selected', selected);
-                if (selected) {
-                    link.setAttribute('aria-current', 'page');
-                    selectedLink = link;
-                } else link.removeAttribute('aria-current');
-            });
-            return selectedLink;
-        }
-
         function clearSelectionRequest() {
             pendingSelection = null;
             manager.classList.remove('is-loading-plugin');
@@ -953,15 +940,28 @@
 
                 const serverSelectedLink = nextManager.querySelector('.lt-library-manager__plugin[aria-current="page"]');
                 const folder = pluginFolder(serverSelectedLink, targetUrl.href);
+                const links = Array.from(manager.querySelectorAll('.lt-library-manager__plugin'));
+                const selectedLink = folder === null ? null : links.find((link) => pluginFolder(link, startingUrl) === folder);
+                if ((folder === null && links.length > 0) || (folder !== null && !selectedLink)) {
+                    throw new Error('The displayed plugin list could not represent the server selection.');
+                }
+
                 const restoreFocus = detail.contains(document.activeElement);
                 if (pushHistory) window.history.pushState({ libraryPlugin: folder }, '', targetUrl.href);
                 renderedSearch = targetUrl.search;
                 detail.replaceChildren(...nextDetail.childNodes);
-                const selectedLink = setSelectedPlugin(folder);
+                links.forEach(function (link) {
+                    const selected = link === selectedLink;
+                    link.classList.toggle('is-selected', selected);
+                    if (selected) link.setAttribute('aria-current', 'page');
+                    else link.removeAttribute('aria-current');
+                });
                 if (restoreFocus && selectedLink) selectedLink.focus({ preventScroll: true });
             } catch (error) {
-                if (isCurrent()) window.location.assign(pushHistory ? targetUrl.href : window.location.href);
-                else if (pendingSelection === request) syncHistorySelection();
+                if (isCurrent()) {
+                    if (pushHistory) window.location.assign(targetUrl.href);
+                    else window.location.reload();
+                } else if (pendingSelection === request) syncHistorySelection();
             } finally {
                 if (pendingSelection === request) clearSelectionRequest();
             }

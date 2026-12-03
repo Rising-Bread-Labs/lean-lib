@@ -7,34 +7,48 @@ const { after, before, test } = require('node:test');
 const { chromium } = require('playwright');
 
 const managerPath = '/setting/editCompanySettings';
-const script = readFileSync(require.resolve('../dist/library-settings.js'));
+const scripts = {
+    '/library-settings.js': readFileSync(require.resolve('../dist/library-settings.js')),
+    '/company-settings.js': readFileSync(require.resolve('../dist/company-settings.js')),
+};
 const folders = ['Alpha', 'Bravo', 'Charlie'];
 let server;
 let browser;
 let origin;
 
-function managerHtml(selected) {
-    const links = folders.map((folder) => {
+function managerHtml(selected, entries = folders) {
+    const links = entries.map((folder) => {
         const selectedClass = folder === selected ? ' is-selected' : '';
         const ariaCurrent = folder === selected ? ' aria-current="page"' : '';
         return `<a class="lt-library-manager__plugin${selectedClass}"${ariaCurrent} href="${managerPath}?libraryPlugin=${folder}#integrations">${folder}</a>`;
     });
     return `<!doctype html><meta charset="utf-8">
-        <section id="integrations" data-library-manager>
-            <nav>${links.join('')}</nav>
-            <article class="lt-library-manager__detail" aria-live="polite">
-                <h1>${selected}</h1><button>Manage ${selected}</button>
-            </article>
-        </section>
+        <div class="companyTabs">
+            <ul>
+                <li><a href="#details">Details</a></li>
+                <li><a href="#integrations">Integrations</a></li>
+                <li hidden data-leantimelib-company-layout='{"tabs":["details","integrations"]}'></li>
+            </ul>
+            <div id="details">Company details</div>
+            <div id="integrations">
+                <section data-library-manager>
+                    <nav>${links.join('')}</nav>
+                    <article class="lt-library-manager__detail" aria-live="polite">
+                        <h1>${selected}</h1><button>Manage ${selected}</button>
+                    </article>
+                </section>
+            </div>
+        </div>
         <button id="outside">Outside manager</button>
-        <script src="/library-settings.js"></script>`;
+        <script src="/library-settings.js"></script>
+        <script src="/company-settings.js"></script>`;
 }
 
 before(async () => {
     server = createServer((request, response) => {
         const url = new URL(request.url, 'http://localhost');
-        if (url.pathname === '/library-settings.js') {
-            response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(script);
+        if (Object.hasOwn(scripts, url.pathname)) {
+            response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(scripts[url.pathname]);
             return;
         }
         const folder = url.searchParams.get('libraryPlugin');
@@ -64,7 +78,7 @@ function plugin(page, name) {
     return page.getByRole('link', { name, exact: true });
 }
 
-async function openManager(context, { folder, delaySelections = true, javaScriptEnabled = true } = {}) {
+async function openManager(context, { folder, delaySelections = true, javaScriptEnabled = true, useNativeTabs = false } = {}) {
     const page = await browser.newPage({ javaScriptEnabled });
     context.after(() => page.close());
     page.setDefaultTimeout(3500);
@@ -74,6 +88,28 @@ async function openManager(context, { folder, delaySelections = true, javaScript
             window.fetch = (url, options) => new Promise((resolve) => {
                 // Let a stale request complete even after abort, as if the response had been buffered.
                 window.selectionRequests.push({ url, signal: options.signal, resolve });
+            });
+        });
+    }
+    if (useNativeTabs) {
+        await page.addInitScript(() => {
+            // Model the jQuery UI options and activation callback used by the Company Settings adapter.
+            let active = 0;
+            let activate;
+            window.jQuery = (root) => ({
+                data: (key) => key === 'ui-tabs',
+                tabs(command, option, value) {
+                    if (command !== 'option') return;
+                    if (option === 'activate') {
+                        activate = value;
+                    } else if (option === 'active') {
+                        if (value === undefined) return active;
+                        const panels = Array.from(root.querySelectorAll(':scope > div'));
+                        panels.forEach((panel, index) => { panel.hidden = index !== value; });
+                        active = value;
+                        activate(null, { newPanel: { attr: () => panels[active].id } });
+                    }
+                },
             });
         });
     }
@@ -164,6 +200,22 @@ test('the returned selection controls the active link when the server falls back
     await assertSelection(page, { folder: 'Alpha', query: 'Charlie' });
 });
 
+test('a server selection absent from the old list refreshes the whole page', async (context) => {
+    const page = await openManager(context, { folder: 'Bravo' });
+    const changedInventory = managerHtml('Delta', ['Delta', 'Alpha', 'Bravo']);
+    await page.route((candidate) => candidate.searchParams.get('libraryPlugin') === 'Charlie', (route) =>
+        route.fulfill({ contentType: 'text/html', body: changedInventory }));
+
+    await plugin(page, 'Charlie').click();
+    await waitForRequest(page, 0, 'Charlie');
+    const navigation = page.waitForEvent('domcontentloaded');
+    await page.evaluate((html) => setTimeout(() => window.selectionRequests[0].resolve({ ok: true, text: async () => html }), 0), changedInventory);
+    await navigation;
+
+    await assertSelection(page, { folder: 'Delta', query: 'Charlie' });
+    assert.equal(await plugin(page, 'Charlie').count(), 0);
+});
+
 test('changing only a Company Settings tab does not fetch or commit a pending plugin', async (context) => {
     const page = await openManager(context, { folder: 'Alpha' });
     await page.evaluate(() => history.pushState(null, '', '#details'));
@@ -198,6 +250,36 @@ test('leaving the tab after a click keeps an outstanding history selection in sy
     await assertSelection(page, { folder: 'Alpha', hash: 'details' });
 });
 
+test('Company Settings restores the visible tab with browser history and hash changes', async (context) => {
+    const page = await openManager(context, { folder: 'Alpha', useNativeTabs: true });
+    const activeTab = () => page.locator('.companyTabs > div:not([hidden])').getAttribute('id');
+
+    assert.equal(await activeTab(), 'integrations');
+    await plugin(page, 'Bravo').click();
+    await waitForRequest(page, 0, 'Bravo');
+    await completeSelection(page, 0, 'Bravo');
+    await page.evaluate(() => window.jQuery(document.querySelector('.companyTabs')).tabs('option', 'active', 0));
+    assert.equal(page.url(), url('Bravo', 'details'));
+    assert.equal(await activeTab(), 'details');
+
+    await page.goBack();
+    await waitForRequest(page, 1, 'Alpha');
+    await completeSelection(page, 1, 'Alpha');
+    await assertSelection(page, { folder: 'Alpha' });
+    assert.equal(await activeTab(), 'integrations');
+
+    await page.goForward();
+    await waitForRequest(page, 2, 'Bravo', 'details');
+    await completeSelection(page, 2, 'Bravo');
+    await assertSelection(page, { folder: 'Bravo', hash: 'details' });
+    assert.equal(await activeTab(), 'details');
+
+    await page.evaluate(() => { window.location.hash = '#integrations'; });
+    await page.waitForFunction(() => document.querySelector('#details').hidden);
+    assert.equal(await activeTab(), 'integrations');
+    assert.equal(await page.evaluate(() => window.selectionRequests.length), 3);
+});
+
 test('direct links and reload select on the server; failed enhanced clicks use normal navigation', async (context) => {
     const page = await openManager(context, { folder: 'Bravo' });
     await assertSelection(page, { folder: 'Bravo' });
@@ -210,6 +292,22 @@ test('direct links and reload select on the server; failed enhanced clicks use n
     await page.evaluate(() => setTimeout(() => window.selectionRequests[0].resolve({ ok: false }), 0));
     await navigation;
     await assertSelection(page, { folder: 'Charlie' });
+});
+
+test('a failed history request reloads the current URL and displays its server selection', async (context) => {
+    const page = await openManager(context, { folder: 'Alpha' });
+
+    await plugin(page, 'Bravo').click();
+    await waitForRequest(page, 0, 'Bravo');
+    await completeSelection(page, 0, 'Bravo');
+    await page.goBack();
+    await waitForRequest(page, 1, 'Alpha');
+
+    const navigation = page.waitForEvent('domcontentloaded');
+    await page.evaluate(() => setTimeout(() => window.selectionRequests[1].resolve({ ok: false }), 0));
+    await navigation;
+
+    await assertSelection(page, { folder: 'Alpha' });
 });
 
 test('plugin links navigate with JavaScript disabled', async (context) => {
