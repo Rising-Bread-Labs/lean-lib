@@ -112,8 +112,10 @@ class PluginMetadataSynchronizer
             }
         });
 
-        // Plugin display metadata may be present in Leantime's enabled-plugin cache.
-        Cache::store('installation')->forget('plugins.enabledPlugins');
+        // Leantime 3.17 keys the enabled inventory by host version. Keep the legacy key clear too.
+        $installationCache = Cache::store('installation');
+        $installationCache->forget('plugins.enabledPlugins');
+        $installationCache->forget('plugins.enabledPlugins.'.get_release_version());
 
         $updated = count($pendingUpdates);
         return [

@@ -5,14 +5,16 @@ namespace Illuminate\Support\Facades {
     {
         public static array $invalidated = [];
 
+        private function __construct(private string $name) {}
+
         public static function store(string $name): self
         {
-            return new self();
+            return new self($name);
         }
 
         public function forget(string $key): void
         {
-            self::$invalidated[] = $key;
+            self::$invalidated[] = [$this->name, $key];
         }
     }
 }
@@ -58,6 +60,11 @@ namespace {
         if ($expected !== $actual) {
             throw new RuntimeException($message.' Expected '.var_export($expected, true).', got '.var_export($actual, true));
         }
+    }
+
+    function get_release_version(): string
+    {
+        return '3.17.0';
     }
 
     $sandbox = sys_get_temp_dir().'/leanlib-metadata-'.bin2hex(random_bytes(8));
@@ -147,6 +154,47 @@ namespace {
         expectSame('1.0.0', $fallback['version'], 'Missing package keeps public registration fields');
         expectSame(false, array_key_exists('license', $fallback), 'Missing package has no public license');
 
+        $partial = $package;
+        unset($partial['version'], $partial['homepage'], $partial['license']);
+        $partialCases = [
+            'PartialMissing' => [$partial, 'folder', null],
+            'PartialInvalid' => [$partial + ['version' => false, 'homepage' => 'ftp://example.com', 'authors' => [[]]], 'folder', null],
+            'PartialArchive' => [$partial + ['license' => 'ISC'], 'phar', 'ISC'],
+        ];
+        $registeredAuthors = [['name' => 'Registered Author', 'email' => 'registered@example.com', 'homepage' => null]];
+        foreach ($partialCases as $folder => [$manifest, $format, $publicLicense]) {
+            $path = $pluginRoot.'/'.$folder;
+            mkdir($path, 0700, true);
+            if ($format === 'phar') {
+                $archive = new Phar($path.'/'.$folder.'.phar');
+                $archive['composer.json'] = json_encode($manifest, JSON_THROW_ON_ERROR);
+                unset($archive);
+                $manifest = $loosePackage;
+            }
+            file_put_contents($path.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+            $registered = (object) [
+                'id' => count($installed) + 1,
+                'foldername' => $folder,
+                'format' => $format,
+                'version' => '1.0.0',
+                'homepage' => 'https://registered.example.com',
+                'authors' => json_encode($registeredAuthors, JSON_THROW_ON_ERROR),
+                'license' => 'fixture-private-activation-key',
+            ];
+            $installed[] = $registered;
+
+            $header = $presenter->fromManagerPlugin($registered);
+            expectSame('1.0.0', $header['version'], $folder.' uses the registered version');
+            expectSame('https://registered.example.com', $header['homepage'], $folder.' uses the registered homepage');
+            expectSame($registeredAuthors, $header['authors'], $folder.' uses the registered authors');
+            expectSame(['registered@example.com'], $header['emails'], $folder.' uses emails from the same authors');
+            expectSame($publicLicense, $header['license'], $folder.' has only a public manifest license');
+            expectSame('Updated description', $header['description'], $folder.' retains usable manifest metadata');
+            expectSame(false, $preflight->inspectRegisteredPlugin($registered)['valid'], $folder.' display fallback leaves enablement preflight strict');
+        }
+        expectSame(null, $presenter->fromPluginFolder('PartialMissing')['version'], 'Folder-only header has no registration fallback');
+        expectSame('Old Author', $presenter->fromManagerPlugin($installed[2])['authors'][0]['name'], 'An invalid object is distinct from an empty author list');
+
         $connection = new class {
             public array $updates = [];
             private int $id;
@@ -177,7 +225,7 @@ namespace {
         $sync = new PluginMetadataSynchronizer(new Db($connection), new Plugins($installed));
         $counts = $sync->syncInstalledPluginMetadata();
         expectSame(3, $counts['updated'], 'Refresh updates valid packages');
-        expectSame(6, $counts['skipped'], 'Refresh skips invalid author lists');
+        expectSame(9, $counts['skipped'], 'Refresh skips invalid author lists and partial manifests');
         expectSame([1, 2, 9], array_keys($connection->updates), 'Refreshed package rows');
         $fields = [
             'name' => 'fixture/metadata',
@@ -190,7 +238,11 @@ namespace {
         $fields['authors'] = json_encode($authors, JSON_THROW_ON_ERROR);
         expectSame($fields, $connection->updates[2], 'Refresh preserves explicit author email');
         expectSame($fields, $connection->updates[9], 'Refresh reads the archive registration format');
-        expectSame(['plugins.enabledPlugins'], Cache::$invalidated, 'Refresh invalidates enabled-plugin metadata cache');
+        $inventoryKeys = [
+            ['installation', 'plugins.enabledPlugins'],
+            ['installation', 'plugins.enabledPlugins.3.17.0'],
+        ];
+        expectSame($inventoryKeys, Cache::$invalidated, 'Refresh invalidates only the enabled-plugin inventory');
 
         foreach ($connection->updates as $id => $updatedFields) {
             $record = $installed[$id - 1];
@@ -199,9 +251,11 @@ namespace {
             }
         }
         $connection->updates = [];
+        Cache::$invalidated = [];
         $counts = $sync->syncInstalledPluginMetadata();
         expectSame(3, $counts['unchanged'], 'Refresh recognizes current metadata');
         expectSame([], $connection->updates, 'Repeated refresh makes no writes');
+        expectSame($inventoryKeys, Cache::$invalidated, 'A repeated refresh still clears cached inventory');
     } finally {
         if (is_dir($sandbox)) {
             foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($sandbox, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {
