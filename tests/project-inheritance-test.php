@@ -26,6 +26,14 @@ namespace Leantime\Core\Controller {
     }
 }
 
+namespace Leantime\Core\Db {
+    class Db
+    {
+        public function __construct(private object $connection) {}
+        public function getConnection(): object { return $this->connection; }
+    }
+}
+
 namespace Leantime\Core\Auth\Permissions {
     class PermissionService
     {
@@ -51,6 +59,16 @@ namespace Leantime\Domain\Projects\Permissions {
 }
 
 namespace Leantime\Domain\Setting\Services {
+    class SettingCache
+    {
+        public array $forgotten = [];
+
+        public function forget(string $key): void
+        {
+            $this->forgotten[] = $key;
+        }
+    }
+
     class Setting
     {
         public array $values = [];
@@ -81,11 +99,14 @@ namespace Leantime\Domain\Setting\Services {
 namespace {
     use Illuminate\Http\Request;
     use Leantime\Core\Auth\Permissions\PermissionService;
+    use Leantime\Core\Db\Db;
     use Leantime\Domain\Setting\Services\Setting;
+    use Leantime\Domain\Setting\Services\SettingCache;
     use Leantime\Plugins\LeanLib\Controllers\ProjectIntegrations;
     use Leantime\Plugins\LeanLib\Controllers\Settings;
     use Leantime\Plugins\LeanLib\Services\GuiSurfaceRegistry;
     use Leantime\Plugins\LeanLib\Services\ProjectIntegrationRegistry;
+    use Leantime\Plugins\LeanLib\Services\ProjectTodoSettingsBatch;
     use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoSectionRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoSidebarSectionRegistry;
@@ -105,12 +126,13 @@ namespace {
 
     function app(string $class): object
     {
-        global $tabs, $sections, $fields, $widgets;
+        global $tabs, $sections, $fields, $widgets, $settingsBatch;
         return match ($class) {
             TodoTabRegistry::class => $tabs,
             TodoSectionRegistry::class => $sections,
             TodoFieldRegistry::class => $fields,
             TodoWidgetRegistry::class => $widgets,
+            ProjectTodoSettingsBatch::class => $settingsBatch,
             default => throw new RuntimeException('Unexpected service '.$class),
         };
     }
@@ -149,6 +171,67 @@ namespace {
     }
 
     $setting = new Setting();
+    $cache = new SettingCache();
+    $connection = new class($setting, $cache) {
+        private array $deletions = [];
+        private array $afterCommit = [];
+
+        public function __construct(private Setting $setting, private SettingCache $cache) {}
+
+        public function transaction(callable $write, int $attempts): void
+        {
+            $before = $this->setting->values;
+            $forgotten = $this->cache->forgotten;
+            try {
+                $write();
+                check($this->cache->forgotten === $forgotten, 'The settings batch must wait for commit to evict cache entries.');
+            } catch (Throwable $exception) {
+                $this->setting->values = $before;
+                $this->afterCommit = [];
+                throw $exception;
+            }
+
+            $callbacks = $this->afterCommit;
+            $this->afterCommit = [];
+            foreach ($callbacks as $callback) $callback();
+        }
+
+        public function table(string $name): self
+        {
+            check($name === 'zp_settings', 'Project layout writes only to Leantime settings.');
+            return $this;
+        }
+
+        public function upsert(array $rows, array $unique, array $columns): void
+        {
+            foreach ($rows as $row) $this->write($row['key'], $row['value']);
+        }
+
+        public function whereIn(string $column, array $keys): self
+        {
+            $this->deletions = $keys;
+            return $this;
+        }
+
+        public function delete(): void
+        {
+            foreach ($this->deletions as $key) $this->write($key, null);
+        }
+
+        public function afterCommit(callable $callback): void
+        {
+            $this->afterCommit[] = $callback;
+        }
+
+        private function write(string $key, ?string $value): void
+        {
+            $this->setting->writes[] = $key;
+            if ($key === $this->setting->failingKey) throw new RuntimeException('Fixture failed at '.$key);
+            if ($value === null) unset($this->setting->values[$key]);
+            else $this->setting->values[$key] = $value;
+        }
+    };
+    $settingsBatch = new ProjectTodoSettingsBatch(new Db($connection), $cache);
     $sections = new TodoSectionRegistry($setting);
     $sidebar = new TodoSidebarSectionRegistry($setting);
     $fields = new TodoFieldRegistry($setting, $sidebar);
@@ -201,19 +284,31 @@ namespace {
     $projectWidget = 'projectsettings.7.'.$widgetKey;
     $setting->failingKey = $projectTab;
     [$status] = $controller->saveTodoLayout(new Request($payload), 7);
-    check($status === 500 && $setting->writes === [$projectTab], 'A rejected tab write must stop the save.');
+    check($status === 500 && $setting->writes === [$projectTab] && $setting->values === $before, 'A rejected tab write must leave the saved layout untouched.');
+    check($cache->forgotten === [], 'A failed save must leave the cache untouched.');
 
     $setting->writes = [];
     $setting->failingKey = $projectField;
     [$status] = $controller->saveTodoLayout(new Request($payload), 7);
-    check($status === 500 && $setting->writes === [$projectTab, $projectField], 'A rejected field write must stop the widget write.');
+    check($status === 500 && $setting->writes === [$projectTab, $projectField] && $setting->values === $before, 'A rejected field write must roll back the preceding tab write.');
+    check($cache->forgotten === [], 'A rollback after the first mutation must leave the cache untouched.');
 
     $setting->writes = [];
     $setting->failingKey = null;
     [$status, $result] = $controller->saveTodoLayout(new Request($payload), 7);
     check($status === 200 && $result === ['saved' => true], 'At least one recognized visible tab must allow the save.');
     check($setting->writes === [$projectTab, $projectField, $projectWidget], 'Valid layouts save tabs before dependent fields and widgets.');
+    check($cache->forgotten === [$projectTab, $projectField, $projectWidget], 'A successful retry evicts only committed layout keys.');
     check($widgets->layout(null, 7)['regions']['files']['content'] === ['test.widget'], 'Widget placement uses the new project tabs.');
+
+    $inheritedTabsPayload = $payload;
+    $inheritedTabsPayload['tabs'] = [
+        'order' => ['ticketdetails', 'files', 'timesheet'],
+        'visible' => ['ticketdetails', 'files', 'timesheet'],
+    ];
+    [$status] = $controller->saveTodoLayout(new Request($inheritedTabsPayload), 7);
+    check($status === 200 && !array_key_exists($projectTab, $setting->values), 'Matching the instance tab layout removes the project tab override.');
+    check($widgets->layout(null, 7)['regions']['ticketdetails']['content'] === ['test.widget'], 'Widget placement uses inherited tabs when the planned tab setting is deleted.');
 
     $failureHook = null;
     $seenContexts = [];
@@ -275,8 +370,27 @@ namespace {
 
     $failureHook = TodoTabRegistry::FILTER;
     $seenContexts = [];
+    $resetKeys = [
+        $projectTab,
+        'projectsettings.7.leantimelib.todo.detail.tabWidgets',
+        'projectsettings.7.leantimelib.todo.detail.sectionOverrides',
+        'projectsettings.7.leantimelib.todo.detail.sectionOrderOverride',
+        $projectField,
+        $projectWidget,
+    ];
+    foreach ($resetKeys as $key) $setting->values[$key] ??= '[]';
+    $beforeReset = $setting->values;
+    $setting->writes = [];
+    $cache->forgotten = [];
+    $setting->failingKey = $resetKeys[1];
+    [$status] = $controller->saveTodoLayout(new Request($payload + ['reset' => true]), 7);
+    check($status === 500 && $setting->writes === array_slice($resetKeys, 0, 2) && $setting->values === $beforeReset, 'A rejected reset deletion must restore every override.');
+    check($cache->forgotten === [], 'A failed reset must leave the cache untouched.');
+
+    $setting->failingKey = null;
     [$status, $result] = $controller->saveTodoLayout(new Request($payload + ['reset' => true]), 7);
     check($status === 200 && $result === ['saved' => true, 'reset' => true], 'A valid project reset succeeds.');
+    check($cache->forgotten === $resetKeys, 'A successful reset retry evicts all six project layout keys.');
     check($seenContexts === [], 'Reset does not discover contributions.');
     check($setting->values === $before, 'A project reset restores inheritance while leaving instance and other project settings intact.');
 
