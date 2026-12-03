@@ -6,15 +6,20 @@ on:
       version:
         description: Expected stable version (required to publish)
         type: string
+      candidate_sha:
+        description: Full source commit SHA from the rehearsed candidate (required to publish)
+        type: string
       publish:
         description: Publish the tested package as a GitHub release
         type: boolean
         default: false
   pull_request:
     paths:
+      - .github/release-scope.json
       - .github/workflows/release-upgrade.yml
       - composer.json
       - dist/mix-manifest.json
+      - scripts/check-release-scope.mjs
       - scripts/package-release.sh
       - scripts/set-release-version.mjs
       - tests/smoke/compose.yaml
@@ -37,10 +42,12 @@ jobs:
     outputs:
       version: ${{ steps.package.outputs.version }}
       archive: ${{ steps.package.outputs.archive }}
+      source-sha: ${{ steps.package.outputs.source-sha }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
@@ -49,6 +56,7 @@ jobs:
         name: Build the release archive
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
           PUBLISH: ${{ inputs.publish }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -56,10 +64,16 @@ jobs:
             echo "Publishing requires an expected version and the default branch." >&2
             exit 1
           fi
+          source_sha="$(git rev-parse HEAD)"
+          if [[ ( "$PUBLISH" == "true" || -n "$CANDIDATE_SHA" ) && "$CANDIDATE_SHA" != "$source_sha" ]]; then
+            echo "The checked-out commit is $source_sha. Use the full SHA from the reviewed rehearsal." >&2
+            exit 1
+          fi
           version="$(node scripts/set-release-version.mjs --check)"
           if [[ -n "$REQUESTED_VERSION" ]]; then
             node scripts/set-release-version.mjs --check "$REQUESTED_VERSION"
           fi
+          node scripts/check-release-scope.mjs check "$version"
           node tests/runtime-assets-test.mjs
           archive="LeanLib-${version}.tar.gz"
           package_dir="$RUNNER_TEMP/leanlib-release"
@@ -68,7 +82,9 @@ jobs:
           {
             printf 'version=%s\n' "$version"
             printf 'archive=%s\n' "$archive"
+            printf 'source-sha=%s\n' "$source_sha"
           } >> "$GITHUB_OUTPUT"
+          printf 'Packaged LeanLib %s from commit `%s`.\n' "$version" "$source_sha" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         id: upload
         with:
@@ -136,6 +152,7 @@ jobs:
         env:
           VERSION: ${{ needs.package.outputs.version }}
           ARCHIVE: ${{ needs.package.outputs.archive }}
+          SOURCE_SHA: ${{ needs.package.outputs.source-sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum --check SHA256SUMS
@@ -147,12 +164,12 @@ jobs:
 
           ref_api="repos/$GITHUB_REPOSITORY/git/ref/tags/$tag"
           if tagged_commit="$(gh api "$ref_api" --jq .object.sha)"; then
-            if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
+            if [[ "$tagged_commit" != "$SOURCE_SHA" ]]; then
               echo "$tag points to a different revision." >&2
               exit 1
             fi
           else
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$SOURCE_SHA" >/dev/null
           fi
           gh release create "$tag" "$ARCHIVE" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "LeanLib $VERSION" --generate-notes
