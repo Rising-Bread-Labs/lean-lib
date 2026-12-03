@@ -3,7 +3,6 @@
 namespace Leantime\Plugins\LeanLib\Services;
 
 use Illuminate\Support\Facades\Log;
-use Leantime\Core\Events\EventDispatcher;
 use Throwable;
 
 /** Discovers and validates surfaces that can be edited from Library settings. */
@@ -64,11 +63,7 @@ class GuiSurfaceRegistry
             'provider' => 'Leantime Library',
             'renderEditor' => static fn (array $context = []): string => app(CompanySettingsEditor::class)->render(),
         ]];
-        $contributions = EventDispatcher::dispatch_filter(self::FILTER, [], [], 'leantime');
-        if (! is_array($contributions)) {
-            Log::error('Leantime Library received an invalid GUI surface contribution list.');
-            $contributions = [];
-        }
+        $contributions = ProviderContributionCollector::collect(self::FILTER);
 
         $seen = ['todo-modal' => true, 'project-integrations' => true, 'company-settings' => true];
         $surfaces = $builtIn;

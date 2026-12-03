@@ -3,7 +3,6 @@
 namespace Leantime\Plugins\LeanLib\Services;
 
 use Illuminate\Support\Facades\Log;
-use Leantime\Core\Events\EventDispatcher;
 use Throwable;
 
 /** Optional enabled-plugin detail fragments for the Library manager. */
@@ -18,16 +17,8 @@ class PluginManagerRegistry
     {
         if (!preg_match('/^[a-zA-Z0-9_.-]{1,100}$/', $pluginId)) return null;
 
-        $contributions = EventDispatcher::dispatch_filter(
-            self::FILTER,
-            [],
-            ['pluginId' => $pluginId, 'scope' => 'plugin-manager'],
-            'leantime'
-        );
-        if (!is_array($contributions)) {
-            Log::error('Leantime Library received an invalid plugin manager contribution list.');
-            return null;
-        }
+        $context = ['pluginId' => $pluginId, 'scope' => 'plugin-manager'];
+        $contributions = ProviderContributionCollector::collect(self::FILTER, $context);
 
         $selected = null;
         foreach ($contributions as $index => $contribution) {
@@ -57,7 +48,7 @@ class PluginManagerRegistry
         if ($selected === null) return null;
 
         try {
-            $content = $selected(['pluginId' => $pluginId, 'scope' => 'plugin-manager']);
+            $content = $selected($context);
             if (!is_string($content)) throw new \UnexpectedValueException('Plugin manager renderers must return a string.');
             return trim($content) !== '' ? $content : null;
         } catch (Throwable $exception) {
