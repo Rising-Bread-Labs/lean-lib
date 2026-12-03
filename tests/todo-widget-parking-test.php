@@ -38,15 +38,19 @@ namespace {
 
     $reviewTabEnabled = true;
     $summaryWidgetEnabled = true;
+    $extraWidgets = [];
     registerFilter(TodoTabRegistry::FILTER, 10, static function (array $entries) use (&$reviewTabEnabled): array {
         if ($reviewTabEnabled) {
             $entries[] = ['id' => 'example-review', 'label' => 'Review', 'render' => static fn (): string => '<p>Review</p>'];
         }
         return $entries;
     });
-    registerFilter('leantime.'.TodoWidgetRegistry::FILTER, 10, static function (array $entries) use (&$summaryWidgetEnabled): array {
+    registerFilter('leantime.'.TodoWidgetRegistry::FILTER, 10, static function (array $entries) use (&$summaryWidgetEnabled, &$extraWidgets): array {
         if ($summaryWidgetEnabled) {
             $entries[] = ['id' => 'example.summary', 'label' => 'Summary', 'tab' => 'files', 'render' => static fn (): string => '<p>Summary</p>'];
+        }
+        foreach ($extraWidgets as $id) {
+            $entries[] = ['id' => $id, 'label' => $id, 'tab' => 'files', 'render' => static fn (): string => '<p>Fixture widget</p>'];
         }
         return $entries;
     });
@@ -244,6 +248,71 @@ namespace {
     $summaryWidgetEnabled = true;
     $reviewTabEnabled = true;
     check($widgets->layout()['parkedTargets'] === $providerTarget, 'Returning providers recover the parked widget and its original return target.');
+
+    $first = 'example.first';
+    $middle = 'example.middle';
+    $second = 'example.second';
+    $last = 'example.last';
+    $legacy = 'example.legacy';
+    $targeted = 'example.targeted';
+    $visibleParked = 'example.visibleParked';
+    $extraWidgets = [$first, $middle, $second, $last, $legacy, $targeted, $visibleParked];
+    $files = [$id, $first, $middle, $second, $last];
+    $projectFiles = [$last, $first, $middle, $second, $id];
+    $parkedWidgets = [$legacy, $visibleParked, $targeted];
+    $returnTarget = ['tab' => 'ticketdetails', 'region' => 'content'];
+    check($widgets->saveLayout(['files' => ['content' => $files]], $parkedWidgets, null, [$targeted => $returnTarget]), 'Save instance widgets across registered regions and parking.');
+    check($widgets->saveLayout(['files' => ['content' => $projectFiles]], $parkedWidgets, 62, [$targeted => $returnTarget]), 'Project widget order differs from the instance.');
+
+    $instanceWidgetKey = 'leantimelib.todo.detail.contentWidgets';
+    $projectWidgetKey = TodoWidgetRegistry::projectLayoutKey(62);
+    foreach ([$instanceWidgetKey, $projectWidgetKey] as $key) {
+        $saved = json_decode($settings->getSetting($key), true, flags: JSON_THROW_ON_ERROR);
+        unset($saved['parkedTargets'][$legacy]);
+        $saved['parked'][] = $targeted;
+        $saved['regions']['files']['content'][] = $first;
+        $settings->saveSetting($key, json_encode($saved, JSON_THROW_ON_ERROR));
+    }
+    $missingWidgets = [$first, $second, $legacy, $targeted];
+    $extraWidgets = array_diff($extraWidgets, $missingWidgets);
+    check($widgets->layout()['regions']['files']['content'] === [$id, $middle, $last], 'Only registered widgets are exposed by the live layout.');
+    check($widgets->layout()['parked'] === [$visibleParked], 'Live parking excludes missing widget IDs.');
+    check(array_keys($widgets->layout()['parkedTargets']) === [$visibleParked], 'Live targets also exclude missing widget IDs.');
+    $markup = $editor->renderProjectControls(62, true);
+    foreach ($missingWidgets as $missing) {
+        check(!str_contains($markup, 'data-todo-content-widget="'.$missing.'"'), 'Unavailable widgets must not become editable tiles.');
+    }
+
+    $submitted = ['files' => ['content' => [$id, $middle, $last, 'example.neverRegistered']]];
+    check($widgets->saveLayout($submitted, [$visibleParked, 'example.neverRegistered']), 'An unrelated instance save accepts the registered layout.');
+    $saved = json_decode($settings->getSetting($instanceWidgetKey), true, flags: JSON_THROW_ON_ERROR);
+    check($saved['regions']['files']['content'] === $files, 'Instance save keeps multiple unavailable widgets in their saved slots and ignores brand-new IDs.');
+    check($saved['parked'] === $parkedWidgets, 'Instance save preserves parked order across unavailable widgets.');
+    check(!isset($saved['parkedTargets'][$legacy]) && $saved['parkedTargets'][$targeted] === $returnTarget, 'Save preserves an optional parked target without making one up for a missing widget.');
+    check($widgets->saveLayout($submitted, [$visibleParked], 61) && !$widgets->hasProjectLayout(61), 'Canonical comparison keeps inherited unavailable widgets sparse.');
+    $explicitProjectKey = TodoWidgetRegistry::projectLayoutKey(63);
+    $settings->saveSetting($explicitProjectKey, '{"regions":[],"parked":[]}');
+    $explicit = $widgets->editorLayout(63);
+    check($widgets->saveLayout($explicit['regions'], $explicit['parked'], 63), 'Save an explicit empty project layout during a provider outage.');
+    $savedExplicit = json_decode($settings->getSetting($explicitProjectKey), true, flags: JSON_THROW_ON_ERROR);
+    check($savedExplicit['parked'] === [] && !in_array($first, $savedExplicit['regions']['files']['content'], true), 'An explicit project layout does not gain unavailable instance widgets.');
+
+    $changed = ['files' => ['content' => [$middle, $id]], 'ticketdetails' => ['content' => [$last]]];
+    check($widgets->saveLayout($changed, [$visibleParked], 62), 'A project can edit available placements while other widgets are unavailable.');
+    $saved = json_decode($settings->getSetting($projectWidgetKey), true, flags: JSON_THROW_ON_ERROR);
+    check($saved['regions']['files']['content'] === [$first, $middle, $second, $id], 'Unavailable widgets keep their slots beside surviving neighbors when a leading widget is moved.');
+    check($saved['parked'] === $parkedWidgets && !isset($saved['parkedTargets'][$legacy]), 'Project save preserves parked history, including missing targets.');
+
+    array_push($extraWidgets, ...$missingWidgets);
+    check($widgets->layout(null, 61)['regions']['files']['content'] === $files, 'Returning widgets recover their inherited order.');
+    $restored = $widgets->layout(null, 62);
+    check($restored['regions']['files']['content'] === [$first, $middle, $second, $id] && $restored['regions']['ticketdetails']['content'] === [$last], 'Returning widgets recover their project slots alongside explicit moves.');
+    check($restored['parked'] === $parkedWidgets && $restored['parkedTargets'][$targeted] === $returnTarget, 'Returning widgets recover their parked state and target.');
+    $restored['regions']['ticketdetails']['content'][] = $legacy;
+    check($widgets->saveLayout($restored['regions'], [$visibleParked, $targeted], 62), 'A returning widget can be explicitly restored to a registered region.');
+    check($widgets->layout(null, 62)['regions']['ticketdetails']['content'] === [$last, $legacy], 'Explicit restoration supersedes saved parking.');
+    $widgets->reset(62);
+    check(!$widgets->hasProjectLayout(62) && $widgets->layout(null, 62)['regions']['files']['content'] === $files, 'Reset restores instance inheritance.');
 
     echo "To-do tab and widget parking and inheritance passed.\n";
 }
