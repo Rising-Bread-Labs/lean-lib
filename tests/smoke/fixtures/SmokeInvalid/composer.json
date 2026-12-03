@@ -1,0 +1,8 @@
+{
+  "name": "leanlib-smoke-invalid",
+  "description": "Disposable smoke fixture with incomplete author metadata.",
+  "version": "1.0.0",
+  "homepage": "",
+  "authors": [{"name": "Smoke Author"}],
+  "type": "leantime-plugin"
+}

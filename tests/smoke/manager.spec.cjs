@@ -1,0 +1,227 @@
+const { execFileSync } = require('node:child_process');
+const { test, expect } = require('@playwright/test');
+
+const installer = 'installer@example.test';
+const admin = 'smoke-owner@example.test';
+const readonly = 'smoke-readonly@example.test';
+const password = 'Disposable-Smoke-Pass-425';
+const names = {
+    LeanLib: 'lean-lib',
+    SmokeAbsent: 'leanlib-smoke-absent',
+    SmokeRenderFailure: 'leanlib-smoke-render-failure',
+    SmokeInvalid: 'leanlib-smoke-invalid',
+};
+const manager = '[data-library-manager]';
+const detail = manager + ' .lt-library-manager__detail';
+const integrations = '/setting/editCompanySettings';
+const selection = (folder) => integrations + '?libraryPlugin=' + folder + '#integrations';
+
+function compose(...args) {
+    return execFileSync('docker', [
+        'compose', '--file', 'compose.yaml', '--project-name', process.env.LEANLIB_SMOKE_PROJECT,
+        ...args,
+    ], { cwd: __dirname, encoding: 'utf8' }).trim();
+}
+
+function leantime(...args) {
+    return compose('exec', '-T', 'web', 'php', 'bin/leantime', ...args, '--no-interaction');
+}
+
+function query(sql) {
+    return compose(
+        'exec', '-T', 'database', 'mariadb', '--batch', '--skip-column-names',
+        '--user=smoke', '--password=disposable-db-password', 'leantime', '--execute', sql,
+    );
+}
+
+async function login(page, email = admin) {
+    await page.goto('/auth/login');
+    await page.locator('#username').fill(email);
+    await page.locator('#password').fill(password);
+    await page.locator('input[name=login]').click();
+    await expect(page).not.toHaveURL(/\/auth\/login(?:\?|$)/);
+}
+
+async function selected(page, folder) {
+    await expect(page).toHaveURL((url) => url.searchParams.get('libraryPlugin') === folder && url.hash === '#integrations');
+    await expect(page.locator(manager + ' a[aria-current=page]')).toHaveCount(1);
+    await expect(page.locator(manager + ' a[aria-current=page]')).toContainText(names[folder]);
+    await expect(page.locator(detail).getByRole('heading', { name: names[folder], exact: true })).toBeVisible();
+}
+
+test('authenticated plugin management and settings on Leantime 3.10.0', async ({ page, browser, baseURL }) => {
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(baseURL || '') ||
+        !/^leanlib-smoke-\d+-\d+$/.test(process.env.LEANLIB_SMOKE_PROJECT || '')) {
+        throw new Error('Start the disposable smoke stack with tests/smoke/run.sh.');
+    }
+    const local = new URL(baseURL).origin;
+    const localRequestsOnly = (route) => new URL(route.request().url()).origin === local
+        ? route.continue()
+        : route.abort();
+    await page.context().route('**/*', localRequestsOnly);
+
+    await test.step('install the upstream host and provision a disposable owner', async () => {
+        await page.goto('/install');
+        const form = page.locator('form.registrationForm');
+        await form.locator('[name=email]').fill(installer);
+        await form.locator('[name=firstname]').fill('Smoke');
+        await form.locator('[name=lastname]').fill('Installer');
+        await form.locator('[name=company]').fill('Smoke Company');
+        await form.locator('[name=installAction]').click();
+        await expect(page).toHaveURL(/\/auth\/userInvite\//);
+
+        leantime('user:add', '--email=' + admin, '--password=' + password, '--role=owner',
+            '--first-name=Smoke', '--last-name=Owner', '--phone=5555550100');
+        leantime('user:add', '--email=' + readonly, '--password=' + password, '--role=readonly',
+            '--first-name=Smoke', '--last-name=Reader', '--phone=5555550101');
+        // Leave the host onboarding tour out of plugin interaction assertions.
+        query(
+            "INSERT INTO zp_settings (`key`, `value`) SELECT CONCAT('user.', id, '.firstLoginCompleted'), '1' " +
+            "FROM zp_user WHERE username IN ('" + admin + "', '" + readonly + "')",
+        );
+        leantime('plugin:install', names.LeanLib);
+        leantime('plugin:enable', names.LeanLib);
+        await login(page);
+    });
+
+    await test.step('render LeanLib overview once between metadata and management controls', async () => {
+        await page.goto(selection('LeanLib'));
+        await selected(page, 'LeanLib');
+        await expect(page.locator(manager)).toHaveCount(1);
+        const stack = page.locator(detail);
+        const overview = stack.locator('[data-plugin-manager-content=LeanLib]');
+        await expect(overview).toHaveCount(1);
+        await expect(overview.getByText('Manage shared GUI layouts', { exact: false })).toBeVisible();
+        const order = await overview.evaluate((section) => [
+            section.previousElementSibling?.classList.contains('lt-library-manager__metadata'),
+            section.nextElementSibling?.classList.contains('lt-library-manager__settings'),
+        ]);
+        expect(order).toEqual([true, true]);
+
+        await stack.getByRole('link', { name: 'Open settings' }).click();
+        await expect(page.locator('[data-settings-api-version]')).toBeVisible();
+        await expect(page.locator('[data-gui-surface]')).toHaveCount(3);
+        await expect(page.locator('[data-gui-surface-selector]')).toBeVisible();
+    });
+
+    await test.step('check direct links, reload, keyboard selection, Back and Forward', async () => {
+        await page.goto(selection('LeanLib'));
+        await selected(page, 'LeanLib');
+        const invalid = page.locator(manager).getByRole('link', { name: new RegExp(names.SmokeInvalid) });
+        await invalid.focus();
+        await page.keyboard.press('Enter');
+        await selected(page, 'SmokeInvalid');
+        await expect(invalid).toBeFocused();
+        await expect(page.locator(detail)).toContainText('Author entry 1 needs an email string');
+        await expect(page.locator(detail).getByRole('button', { name: 'Install plugin' })).toHaveCount(0);
+
+        await page.goBack();
+        await selected(page, 'LeanLib');
+        await page.goForward();
+        await selected(page, 'SmokeInvalid');
+        await page.reload();
+        await selected(page, 'SmokeInvalid');
+    });
+
+    await test.step('exercise native lifecycle with an absent and a failing renderer', async () => {
+        page.on('dialog', (dialog) => dialog.accept());
+        for (const folder of ['SmokeAbsent', 'SmokeRenderFailure']) {
+            await page.goto(selection(folder));
+            await selected(page, folder);
+            for (const [control, state] of [
+                ['Install plugin', 'Disabled'],
+                ['Enable', 'Enabled'],
+                ['Disable', 'Disabled'],
+                ['Remove registration', 'Ready to install'],
+            ]) {
+                await page.locator(detail).getByRole('button', { name: control, exact: true }).click();
+                await selected(page, folder);
+                await expect(page.locator(detail + ' .lt-library-manager__state')).toHaveText(state);
+                await expect(page.locator(detail + ' [data-plugin-manager-content]')).toHaveCount(0);
+            }
+        }
+    });
+
+    await test.step('refresh stored metadata without changing lifecycle fields', async () => {
+        await page.goto(selection('SmokeAbsent'));
+        await page.locator(detail).getByRole('button', { name: 'Install plugin', exact: true }).click();
+        await expect(page.locator(detail + ' .lt-library-manager__state')).toHaveText('Disabled');
+
+        const fixture = " WHERE foldername = 'SmokeAbsent'";
+        const lifecycle = 'SELECT id, enabled, installdate, license, format FROM zp_plugins' + fixture;
+        const lifecycleBefore = query(lifecycle);
+        expect(lifecycleBefore).not.toBe('');
+        query("UPDATE zp_plugins SET version = '0.0.1'" + fixture);
+        expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('0.0.1');
+
+        await page.locator(manager).getByRole('button', { name: 'Refresh metadata' }).click();
+        await expect(page.locator('[data-plugin-metadata-status]')).toContainText('Refreshed metadata for 1 plugin(s)');
+        expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('1.0.0');
+        expect(query(lifecycle)).toBe(lifecycleBefore);
+    });
+
+    await test.step('submit native Company Settings after relocation', async () => {
+        await page.goto(integrations + '#details');
+        await expect(page.locator('.companyTabs')).toHaveAttribute('data-leantimelib-company-layout-applied', '1');
+        const forms = await page.locator('#companyName, #language, #saveBtn').evaluateAll((controls) =>
+            controls.map((control) => ({
+                id: control.form?.id,
+                action: control.form?.getAttribute('action'),
+                relocated: !control.closest('form'),
+            })),
+        );
+        expect(forms).toHaveLength(3);
+        const [owner] = forms;
+        expect(owner.id).toBeTruthy();
+        expect(owner.action).toContain(integrations + '#details');
+        expect(forms).toEqual(Array(3).fill({ ...owner, relocated: true }));
+
+        await page.locator('#companyName').fill('Updated Smoke Company');
+        const save = page.waitForResponse((response) =>
+            response.request().method() === 'POST' && new URL(response.url()).pathname === integrations,
+        );
+        await page.locator('#saveBtn').click();
+        expect((await save).status()).toBeLessThan(400);
+        await page.reload();
+        await expect(page.locator('#companyName')).toHaveValue('Updated Smoke Company');
+    });
+
+    await test.step('deny direct manager navigation to an authenticated readonly user', async () => {
+        const reader = await browser.newContext({ baseURL });
+        await reader.route('**/*', localRequestsOnly);
+        try {
+            const readerPage = await reader.newPage();
+            await login(readerPage, readonly);
+            const response = await readerPage.goto('/LeanLib/integrations');
+            expect(response.status()).toBe(403);
+            await expect(readerPage.locator(manager)).toHaveCount(0);
+        } finally {
+            await reader.close();
+        }
+    });
+
+    await test.step('follow legacy links and use server-rendered selection with JavaScript off', async () => {
+        for (const legacy of ['/LeanLib/integrations', '/LeantimeLib/integrations']) {
+            const response = await page.goto(legacy);
+            expect(response.status()).toBe(200);
+            await expect(page.locator(manager)).toBeVisible();
+        }
+
+        const fallback = await browser.newContext({
+            baseURL,
+            javaScriptEnabled: false,
+            storageState: await page.context().storageState(),
+        });
+        await fallback.route('**/*', localRequestsOnly);
+        try {
+            const noJs = await fallback.newPage();
+            await noJs.goto(selection('LeanLib'));
+            await selected(noJs, 'LeanLib');
+            await noJs.locator(manager).getByRole('link', { name: new RegExp(names.SmokeInvalid) }).click();
+            await selected(noJs, 'SmokeInvalid');
+            await expect(noJs.locator(detail)).toContainText('Metadata preflight blocked activation');
+        } finally {
+            await fallback.close();
+        }
+    });
+});

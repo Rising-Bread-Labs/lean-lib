@@ -1,0 +1,54 @@
+services:
+  database:
+    image: mariadb:10.11@sha256:aed943ea1f5904cc600bc1459fb25fe09b1a4cf76b6c1ef9a65af57a8b9f1738
+    environment:
+      MARIADB_DATABASE: leantime
+      MARIADB_USER: smoke
+      MARIADB_PASSWORD: disposable-db-password
+      MARIADB_ROOT_PASSWORD: disposable-root-password
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-log-file-size=16M
+    tmpfs:
+      - /var/lib/mysql:size=256m
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  web:
+    # This image packages the upstream Leantime 3.10.0 release and PHP 8.3.
+    image: leantime/leantime:3.10.0@sha256:3de5139923cbbd879604e6611c4b4b8698afd69f47765631182b5e1ea1bbe3b3
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      LEAN_DB_HOST: database
+      LEAN_DB_DATABASE: leantime
+      LEAN_DB_USER: smoke
+      LEAN_DB_PASSWORD: disposable-db-password
+      LEAN_SESSION_PASSWORD: disposable-smoke-session-secret!!
+      LEAN_ALLOW_TELEMETRY: 'false'
+      LEAN_LOG_CHANNELS: stderr
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:8080/]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  gateway:
+    # Publish a fixed upstream target without adding internet access to Leantime.
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    command: [tcpsvd, 0.0.0.0, '8080', nc, web, '8080']
+    depends_on:
+      web:
+        condition: service_healthy
+    networks: [default, ingress]
+    ports:
+      - "127.0.0.1::8080"
+
+networks:
+  default:
+    internal: true
+  ingress: {}

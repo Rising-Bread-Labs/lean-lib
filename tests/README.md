@@ -1,0 +1,20 @@
+# Testing LeanLib
+
+Run the deterministic suite from a clean checkout with PHP 8.3 and Node.js 22.
+
+```sh
+php -d phar.readonly=0 tests/run.php
+```
+
+PHP tests matching `*.test.php` or `*-test.php` and Node tests matching `*-test.mjs` run in separate processes. The API compatibility checks and package preflight fixtures require no Leantime installation.
+
+The authenticated browser test requires Docker Compose v2, Node.js, and Chromium. Run it on an isolated development or CI machine.
+
+```sh
+cd tests/smoke
+npm ci
+npx playwright install --with-deps chromium
+./run.sh
+```
+
+The runner starts a fresh upstream Leantime 3.10.0 image with PHP 8.3 and MariaDB 10.11, publishes HTTP on a temporary loopback port, installs the checkout under `app/Plugins/LeanLib`, and disposes of the stack after the run. Browser requests are restricted to that instance, and Leantime and MariaDB run on an internal network. Standalone browser tests matching `tests/*.test.cjs` run before the stack starts. Test accounts and plugin fixtures exist only in the disposable instance. Set `LEANLIB_CHROMIUM_EXECUTABLE` to use an already installed Chromium.

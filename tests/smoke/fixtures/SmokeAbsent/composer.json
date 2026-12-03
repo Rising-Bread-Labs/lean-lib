@@ -1,0 +1,8 @@
+{
+  "name": "leanlib-smoke-absent",
+  "description": "Disposable smoke fixture without manager content.",
+  "version": "1.0.0",
+  "homepage": "",
+  "authors": [{"name": "Smoke Author", "email": "smoke@example.test"}],
+  "type": "leantime-plugin"
+}
