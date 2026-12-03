@@ -33,12 +33,9 @@ class TodoTabRegistry
 
         // The native showTicketModal dispatches ticketTabs while building its
         // header list, before ticketTabsContent panels and before JS tab init.
-        $tabWidgets = $this->readTabWidgets($ticket);
-        $fields = app(TodoFieldRegistry::class)->getLayout(is_object($ticket) ? (int) ($ticket->projectId ?? 0) : null);
-        $widgetRanks = array_flip($tabWidgets['ticketdetails'] ?? []);
-        foreach (['main', 'sidebar', 'auxiliary'] as $zone) {
-            usort($fields[$zone], static fn ($left, $right) => ($widgetRanks[$left] ?? PHP_INT_MAX) <=> ($widgetRanks[$right] ?? PHP_INT_MAX));
-        }
+        $projectId = is_object($ticket) ? (int) ($ticket->projectId ?? 0) : null;
+        $tabWidgets = $this->getTabWidgets($projectId);
+        $fields = app(TodoFieldRegistry::class)->getRenderedLayout($projectId, $tabWidgets);
         $layout = [
             'tabs' => array_column($this->getTabs($ticket), 'id'),
             'fields' => $fields,
@@ -217,10 +214,9 @@ class TodoTabRegistry
         app(TodoWidgetRegistry::class)->reset();
     }
 
-    private function readTabWidgets(mixed $ticket = null): array
+    public function getTabWidgets(?int $projectId = null): array
     {
-        $projectId = (int) (is_object($ticket) ? ($ticket->projectId ?? 0) : 0);
-        if ($projectId > 0) {
+        if ($projectId !== null && $projectId > 0) {
             $project = $this->settings->getSetting('projectsettings.'.$projectId.'.leantimelib.todo.detail.tabWidgets', null);
             if (is_string($project)) {
                 $decoded = json_decode($project, true);
@@ -231,18 +227,6 @@ class TodoTabRegistry
         if (!is_string($value)) return [];
         $decoded = json_decode($value, true);
         return is_array($decoded) ? $decoded : [];
-    }
-
-    public function getTabWidgets(?int $projectId = null): array
-    {
-        if ($projectId && $projectId > 0) {
-            $project = $this->settings->getSetting('projectsettings.'.$projectId.'.leantimelib.todo.detail.tabWidgets', null);
-            if (is_string($project)) {
-                $decoded = json_decode($project, true);
-                if (is_array($decoded)) return $decoded;
-            }
-        }
-        return $this->readTabWidgets();
     }
 
     public function saveTabWidgets(array $widgets, ?int $projectId = null): bool
