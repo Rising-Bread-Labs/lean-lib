@@ -11,7 +11,7 @@ class ProjectIntegrationRegistry
 {
     private const FILTER_NAME = 'plugins.leantimelib.project.integrations.panels';
     public const FILTER = 'leantime.'.self::FILTER_NAME;
-    private const ORDER_SETTING = 'leantimelib.projectIntegrations.order';
+    public const INSTANCE_ORDER_KEY = 'leantimelib.projectIntegrations.order';
 
     public function __construct(private SettingService $settings) {}
 
@@ -120,7 +120,7 @@ class ProjectIntegrationRegistry
         }
 
         $projectOrder = $projectId > 0 ? $this->readOrder($this->projectOrderKey($projectId)) : null;
-        $savedOrder = $projectOrder ?? $this->readOrder(self::ORDER_SETTING) ?? [];
+        $savedOrder = $projectOrder ?? $this->readOrder(self::INSTANCE_ORDER_KEY) ?? [];
         $ranks = array_flip($savedOrder);
         usort($normalized, static function (array $left, array $right) use ($ranks): int {
             $leftSaved = isset($ranks[$left['id']]);
@@ -135,7 +135,12 @@ class ProjectIntegrationRegistry
 
     public function saveGlobalOrder(array $requestedOrder): bool
     {
-        return $this->saveOrder(self::ORDER_SETTING, $requestedOrder, 0);
+        return $this->settings->saveSetting(self::INSTANCE_ORDER_KEY, $this->planGlobalOrder($requestedOrder));
+    }
+
+    public function planGlobalOrder(array $requestedOrder): string
+    {
+        return $this->planOrder($requestedOrder, 0);
     }
 
     public function renderGlobalOrderEditor(): string
@@ -180,10 +185,10 @@ class ProjectIntegrationRegistry
             $this->settings->deleteSetting($key);
             return true;
         }
-        return $this->saveOrder($key, $requestedOrder, $projectId);
+        return $this->settings->saveSetting($key, $this->planOrder($requestedOrder, $projectId));
     }
 
-    private function saveOrder(string $key, array $requestedOrder, int $projectId): bool
+    private function planOrder(array $requestedOrder, int $projectId): string
     {
         $layout = $this->panelLayout($projectId);
         $available = array_column($layout['panels'], 'id');
@@ -198,12 +203,12 @@ class ProjectIntegrationRegistry
             }
         }
 
-        return $this->settings->saveSetting($key, json_encode($order, JSON_THROW_ON_ERROR));
+        return json_encode($order, JSON_THROW_ON_ERROR);
     }
 
     private function projectOrderKey(int $projectId): string
     {
-        return 'projectsettings.'.$projectId.'.'.self::ORDER_SETTING;
+        return 'projectsettings.'.$projectId.'.'.self::INSTANCE_ORDER_KEY;
     }
 
     private function readOrder(string $key): ?array

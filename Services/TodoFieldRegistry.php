@@ -7,7 +7,7 @@ use Leantime\Domain\Setting\Services\Setting as SettingService;
 /** Layout registry for Leantime's native To-do form controls. */
 class TodoFieldRegistry
 {
-    private const SETTING = 'leantimelib.todo.detail.fieldLayout';
+    public const INSTANCE_LAYOUT_KEY = 'leantimelib.todo.detail.fieldLayout';
     private const PROJECT_SUFFIX = '.leantimelib.todo.detail.fieldLayout';
     private const FIELDS = [
         'headline' => ['label' => 'Title', 'zone' => 'main', 'selector' => '[name="headline"]'],
@@ -41,6 +41,11 @@ class TodoFieldRegistry
 
     public function fields(?int $projectId = null, ?TodoProviderDiscovery $discovery = null): array
     {
+        return $this->fieldsWithSidebar($projectId, $discovery, null);
+    }
+
+    private function fieldsWithSidebar(?int $projectId, ?TodoProviderDiscovery $discovery, ?array $sidebarDefinitions): array
+    {
         $fields = self::FIELDS;
         foreach (app(TodoSectionRegistry::class)->getSections(null, ['projectId' => $projectId ?? 0], true, $discovery) as $section) {
             $fields[$section['id']] = [
@@ -48,7 +53,7 @@ class TodoFieldRegistry
                 'kind' => 'sections', 'enabled' => $section['enabled'], 'defaultEnabled' => $section['defaultEnabled'],
             ];
         }
-        foreach ($this->sidebarSections->definitions() as $section) {
+        foreach ($sidebarDefinitions ?? $this->sidebarSections->definitions() as $section) {
             $fields[$section['id']] = [
                 'label' => $section['label'], 'icon' => $section['icon'], 'zone' => 'sidebar',
                 'kind' => 'sectionHeader', 'children' => $section['defaultChildren'] ?? [],
@@ -61,7 +66,7 @@ class TodoFieldRegistry
     public function getLayout(?int $projectId = null): array
     {
         $saved = $projectId > 0 ? $this->readLayout(self::projectLayoutKey($projectId)) : null;
-        $saved ??= $this->readLayout(self::SETTING) ?? [];
+        $saved ??= $this->readLayout(self::INSTANCE_LAYOUT_KEY) ?? [];
         $available = $this->fields($projectId);
 
         return $this->layoutForFields($saved, $available);
@@ -194,11 +199,32 @@ class TodoFieldRegistry
         $available = $this->fields($projectId, $discovery);
         $normalized = $this->normalizeLayout($layout, $available);
         if (! $projectId) {
-            $sectionIds = array_keys(array_filter($available, static fn (array $field): bool => ($field['kind'] ?? '') === 'sections'));
-            $enabledSectionIds = array_values(array_intersect($sectionIds, array_merge($normalized['main'], $normalized['sidebar'])));
-            if (! app(TodoSectionRegistry::class)->saveEnabled($enabledSectionIds, $discovery)) return false;
+            if (! app(TodoSectionRegistry::class)->saveEnabled($this->enabledSectionIds($available, $normalized), $discovery)) return false;
         }
-        return $this->settings->saveSetting(self::SETTING, json_encode($normalized, JSON_THROW_ON_ERROR));
+        return $this->settings->saveSetting(self::INSTANCE_LAYOUT_KEY, json_encode($normalized, JSON_THROW_ON_ERROR));
+    }
+
+    /** @return array{changes:array<string,string>,fields:array}|false */
+    public function planInstanceLayout(array $layout, TodoProviderDiscovery $discovery, ?array $sidebarDefinitions): array|false
+    {
+        if (! $discovery->sections(null, ['projectId' => 0])['complete']) return false;
+        $fields = $this->fieldsWithSidebar(null, $discovery, $sidebarDefinitions);
+        $normalized = $this->normalizeLayout($layout, $fields);
+        $disabledSections = app(TodoSectionRegistry::class)->planEnabled($this->enabledSectionIds($fields, $normalized), $discovery);
+        if ($disabledSections === false) return false;
+        return [
+            'changes' => [
+                TodoSectionRegistry::instanceLayoutKeys()['disabled'] => $disabledSections,
+                self::INSTANCE_LAYOUT_KEY => json_encode($normalized, JSON_THROW_ON_ERROR),
+            ],
+            'fields' => $fields,
+        ];
+    }
+
+    private function enabledSectionIds(array $available, array $layout): array
+    {
+        $sectionIds = array_keys(array_filter($available, static fn (array $field): bool => ($field['kind'] ?? '') === 'sections'));
+        return array_values(array_intersect($sectionIds, array_merge($layout['main'], $layout['sidebar'])));
     }
 
     /** Returns null to inherit the instance layout or false if discovery failed. */
@@ -208,7 +234,7 @@ class TodoFieldRegistry
         $available = $this->fields($projectId, $discovery);
         $normalized = $this->normalizeLayout($layout, $available);
         $inheritedWidgets = app(TodoTabRegistry::class)->getTabWidgets($projectId);
-        $instanceValue = $this->settings->getSetting(self::SETTING, null);
+        $instanceValue = $this->settings->getSetting(self::INSTANCE_LAYOUT_KEY, null);
         $instance = is_string($instanceValue) ? json_decode($instanceValue, true) : null;
         $inherited = $this->layoutForFields(is_array($instance) ? $instance : [], $available);
         $defaultLayout = $this->withLegacyWidgetOrder($inherited, $inheritedWidgets);
@@ -278,7 +304,7 @@ class TodoFieldRegistry
 
     public function resetLayout(): void
     {
-        $this->settings->deleteSetting(self::SETTING);
+        $this->settings->deleteSetting(self::INSTANCE_LAYOUT_KEY);
         app(TodoSectionRegistry::class)->resetLayout();
     }
 }

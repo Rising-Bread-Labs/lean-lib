@@ -10,7 +10,7 @@ use Throwable;
 class TodoWidgetRegistry
 {
     public const FILTER = 'plugins.leantimelib.gui.todo.widgets';
-    private const SETTING = 'leantimelib.todo.detail.contentWidgets';
+    public const INSTANCE_LAYOUT_KEY = 'leantimelib.todo.detail.contentWidgets';
     private const PROJECT_SUFFIX = '.leantimelib.todo.detail.contentWidgets';
 
     public function __construct(private SettingService $settings, private TodoTabRegistry $tabs) {}
@@ -162,7 +162,7 @@ class TodoWidgetRegistry
             $this->reset($projectId);
             return true;
         }
-        $key = $projectId > 0 ? self::projectLayoutKey($projectId) : self::SETTING;
+        $key = $projectId > 0 ? self::projectLayoutKey($projectId) : self::INSTANCE_LAYOUT_KEY;
         return $this->settings->saveSetting($key, $value);
     }
 
@@ -171,6 +171,12 @@ class TodoWidgetRegistry
     {
         if (! $discovery->tabs()['complete'] || ! $discovery->widgets()['complete']) return false;
         return $this->planLayout($regions, $parked, $projectId, $requestedParkedTargets, $tabs, $discovery);
+    }
+
+    public function planInstanceLayout(array $regions, array $parked, array $requestedParkedTargets, array $tabs, TodoProviderDiscovery $discovery): string|false
+    {
+        if (! $discovery->tabs()['complete'] || ! $discovery->widgets()['complete']) return false;
+        return $this->planLayout($regions, $parked, null, $requestedParkedTargets, $tabs, $discovery);
     }
 
     private function planLayout(array $regions, array $parked, ?int $projectId, array $requestedParkedTargets, array $tabs, TodoProviderDiscovery $discovery): ?string
@@ -249,7 +255,7 @@ class TodoWidgetRegistry
     private function effectiveLayout(?int $projectId): array
     {
         $project = $projectId > 0 ? $this->readLayout(self::projectLayoutKey($projectId)) : null;
-        return $project ?? $this->readLayout(self::SETTING) ?? [];
+        return $project ?? $this->readLayout(self::INSTANCE_LAYOUT_KEY) ?? [];
     }
 
     private function dormantPlacements(array $regions, array $registeredTabs, array $widgets): array
@@ -310,7 +316,7 @@ class TodoWidgetRegistry
 
     public function reset(?int $projectId = null): void
     {
-        $key = $projectId > 0 ? self::projectLayoutKey($projectId) : self::SETTING;
+        $key = $projectId > 0 ? self::projectLayoutKey($projectId) : self::INSTANCE_LAYOUT_KEY;
         $this->settings->deleteSetting($key);
     }
 

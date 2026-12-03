@@ -186,11 +186,22 @@ class TodoSectionRegistry
 
     public function saveEnabled(array $enabledIds, ?TodoProviderDiscovery $discovery = null): bool
     {
+        $value = $this->planEnabled($enabledIds, $discovery);
+        return $value !== false && $this->settings->saveSetting(self::DISABLED_SETTING, $value);
+    }
+
+    public function planEnabled(array $enabledIds, ?TodoProviderDiscovery $discovery = null): string|false
+    {
         $sections = $this->sectionsForSave($discovery);
         if ($sections === null) return false;
         $availableIds = array_column($sections, 'id');
         $enabledIds = array_values(array_intersect($availableIds, array_filter($enabledIds, 'is_string')));
-        return $this->settings->saveSetting(self::DISABLED_SETTING, json_encode(array_values(array_diff($availableIds, $enabledIds)), JSON_THROW_ON_ERROR));
+        return json_encode(array_values(array_diff($availableIds, $enabledIds)), JSON_THROW_ON_ERROR);
+    }
+
+    public static function instanceLayoutKeys(): array
+    {
+        return ['order' => self::ORDER_SETTING, 'disabled' => self::DISABLED_SETTING];
     }
 
     public function setProjectLayout(int $projectId, array $requestedOrder, array $visibleIds): bool
@@ -246,8 +257,7 @@ class TodoSectionRegistry
 
     public function resetLayout(): void
     {
-        $this->settings->deleteSetting(self::ORDER_SETTING);
-        $this->settings->deleteSetting(self::DISABLED_SETTING);
+        foreach (self::instanceLayoutKeys() as $key) $this->settings->deleteSetting($key);
     }
 
     private function readProjectOrder(int $projectId): array

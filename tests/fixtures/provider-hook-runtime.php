@@ -21,6 +21,11 @@ namespace Leantime\Core\Controller {
         {
             return self::$route;
         }
+
+        public static function redirect(string $target): string
+        {
+            return $target;
+        }
     }
 }
 

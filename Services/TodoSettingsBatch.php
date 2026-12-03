@@ -7,8 +7,8 @@ use Leantime\Core\Db\Db;
 use Leantime\Domain\Setting\Services\SettingCache;
 use Throwable;
 
-/** Persists the prepared legacy project layout settings without writing uncommitted data to the host cache. */
-final class ProjectTodoSettingsBatch
+/** Persists the prepared legacy layout settings without writing uncommitted data to the host cache. */
+final class TodoSettingsBatch
 {
     public function __construct(private Db $db, private SettingCache $cache) {}
 
@@ -32,7 +32,7 @@ final class ProjectTodoSettingsBatch
             }, 3);
             return true;
         } catch (Throwable $exception) {
-            Log::error('Leantime Library could not persist the project To-do layout.', [
+            Log::error('Leantime Library could not persist the To-do settings.', [
                 'exception_class' => $exception::class,
                 'exception_file' => basename($exception->getFile()),
                 'exception_line' => $exception->getLine(),
@@ -48,7 +48,7 @@ final class ProjectTodoSettingsBatch
             try {
                 $this->cache->forget($key);
             } catch (Throwable $exception) {
-                Log::error('Leantime Library could not evict a committed project layout setting from cache.', [
+                Log::error('Leantime Library could not evict a committed To-do setting from cache.', [
                     'setting_key' => $key,
                     'exception_class' => $exception::class,
                 ]);

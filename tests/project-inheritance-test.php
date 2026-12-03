@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Illuminate\Http {
     class Request
     {
-        public function __construct(private array $input) {}
+        public function __construct(private array $input, private bool $expectsJson = true) {}
 
         public function isMethod(string $method): bool { return $method === 'POST'; }
-        public function expectsJson(): bool { return true; }
+        public function expectsJson(): bool { return $this->expectsJson; }
         public function header(string $name): mixed { return null; }
         public function input(string $key, mixed $default): mixed { return $this->input[$key] ?? $default; }
 
@@ -23,6 +23,7 @@ namespace Leantime\Core\Controller {
     class Controller
     {
         public \Illuminate\Http\Request $incomingRequest;
+        public object $tpl;
     }
 }
 
@@ -106,7 +107,7 @@ namespace {
     use Leantime\Plugins\LeanLib\Controllers\Settings;
     use Leantime\Plugins\LeanLib\Services\GuiSurfaceRegistry;
     use Leantime\Plugins\LeanLib\Services\ProjectIntegrationRegistry;
-    use Leantime\Plugins\LeanLib\Services\ProjectTodoSettingsBatch;
+    use Leantime\Plugins\LeanLib\Services\TodoSettingsBatch;
     use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoSectionRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoSidebarSectionRegistry;
@@ -114,6 +115,8 @@ namespace {
     use Leantime\Plugins\LeanLib\Services\TodoWidgetRegistry;
 
     require __DIR__.'/fixtures/provider-hook-runtime.php';
+
+    const BASE_URL = 'https://leanlib.test';
 
     registerFilter('leantime.'.TodoWidgetRegistry::FILTER, 10, static fn (array $entries): array => [...$entries,
         ['id' => 'test.widget', 'label' => 'Widget', 'render' => static fn (): string => 'Widget'],
@@ -126,13 +129,14 @@ namespace {
 
     function app(string $class): object
     {
-        global $tabs, $sections, $fields, $widgets, $settingsBatch;
+        global $tabs, $sections, $fields, $widgets, $settingsBatch, $projectIntegrations;
         return match ($class) {
             TodoTabRegistry::class => $tabs,
             TodoSectionRegistry::class => $sections,
             TodoFieldRegistry::class => $fields,
             TodoWidgetRegistry::class => $widgets,
-            ProjectTodoSettingsBatch::class => $settingsBatch,
+            TodoSettingsBatch::class => $settingsBatch,
+            ProjectIntegrationRegistry::class => $projectIntegrations,
             default => throw new RuntimeException('Unexpected service '.$class),
         };
     }
@@ -198,7 +202,7 @@ namespace {
 
         public function table(string $name): self
         {
-            check($name === 'zp_settings', 'Project layout writes only to Leantime settings.');
+            check($name === 'zp_settings', 'Layout writes only to Leantime settings.');
             return $this;
         }
 
@@ -231,12 +235,13 @@ namespace {
             else $this->setting->values[$key] = $value;
         }
     };
-    $settingsBatch = new ProjectTodoSettingsBatch(new Db($connection), $cache);
+    $settingsBatch = new TodoSettingsBatch(new Db($connection), $cache);
     $sections = new TodoSectionRegistry($setting);
     $sidebar = new TodoSidebarSectionRegistry($setting);
     $fields = new TodoFieldRegistry($setting, $sidebar);
     $tabs = new TodoTabRegistry($setting);
     $widgets = new TodoWidgetRegistry($setting, $tabs);
+    $projectIntegrations = new ProjectIntegrationRegistry($setting);
     $fieldKey = 'leantimelib.todo.detail.fieldLayout';
     $widgetKey = 'leantimelib.todo.detail.contentWidgets';
     $setting->values[$fieldKey] = '{"hidden":["headline"]}';
@@ -396,16 +401,35 @@ namespace {
 
     $instanceController = new Settings();
     $instanceController->init($tabs, $sections, $fields, $sidebar, $setting, new GuiSurfaceRegistry());
+    $instanceController->tpl = new class {
+        public array $notifications = [];
+
+        public function setNotification(string $message, string $status): void
+        {
+            $this->notifications[] = [$message, $status];
+        }
+    };
     $sidebarKey = 'leantimelib.todo.detail.sidebarSections';
+    $fastOnboardingKey = 'leantimelib.ui.fastOnboarding';
+    $panelOrderKey = 'leantimelib.projectIntegrations.order';
     $setting->values[$sidebarKey] = '[{"id":"sidebar-old","label":"Old group","icon":""}]';
+    $setting->values[$fastOnboardingKey] = '0';
+    $setting->values[$panelOrderKey] = '["old-panel"]';
+    registerFilter(ProjectIntegrationRegistry::FILTER, 10, static fn (array $entries): array => [...$entries,
+        ['id' => 'new-panel', 'label' => 'New panel', 'render' => static fn (): string => 'Panel'],
+    ]);
     $beforeInstanceSave = $setting->values;
     $instancePayload = [
         '_token' => 'fixture-token',
         'tabOrder' => ['files', 'ticketdetails'],
-        'tabEnabled' => ['files', 'ticketdetails'],
+        'tabEnabled' => ['files'],
         'sidebarSectionsPresent' => true,
         'sidebarSections' => ['sidebar-new' => ['label' => 'New group']],
         'fieldLayout' => ['main' => ['headline'], 'sidebar' => ['sidebar-new', 'type'], 'groups' => ['sidebar-new' => ['type']]],
+        'tabWidgets' => ['files' => ['headline']],
+        'tabWidgetsActive' => 'files',
+        'projectIntegrationOrder' => ['new-panel'],
+        'fastOnboarding' => true,
     ];
     $instanceController->incomingRequest = new Request($instancePayload);
     $setting->writes = [];
@@ -415,18 +439,58 @@ namespace {
 
     $failureHook = null;
     $seenContexts = [];
+    $cache->forgotten = [];
+    $instanceController->incomingRequest = new Request(array_replace($instancePayload, ['tabEnabled' => []]));
+    [$status] = $instanceController->post([]);
+    check($status === 422 && $setting->writes === [] && $cache->forgotten === [], 'An empty selection remains invalid when known tabs are available.');
+    $instanceController->incomingRequest = new Request(array_replace($instancePayload, ['tabEnabled' => ['unknown-tab']]));
+    [$status] = $instanceController->post([]);
+    check($status === 500 && $setting->writes === [] && $cache->forgotten === [], 'A stale nonempty tab selection cannot partially save a layout.');
+    $instanceController->incomingRequest = new Request($instancePayload);
+    $seenContexts = [];
+    $setting->failingKey = $panelOrderKey;
+    [$status] = $instanceController->post([]);
+    check($status === 500 && $setting->values === $beforeInstanceSave, 'Failure on the last instance setting rolls back both layout and unrelated submitted settings.');
+    check($setting->writes[0] === $sidebarKey && end($setting->writes) === $panelOrderKey && $cache->forgotten === [], 'Instance rollback must follow earlier writes and skip all cache eviction.');
+    check(array_column($sidebar->definitions(), 'id') === ['sidebar-old'], 'The failed save must not publish staged sidebar definitions.');
+
+    $setting->failingKey = null;
+    $setting->writes = [];
+    $seenContexts = [];
     [$status, $result] = $instanceController->post([]);
-    check($status === 200 && $result === ['saved' => true], 'The instance layout can be saved after providers recover.');
+    check($status === 200 && $result === ['saved' => true], 'The instance layout can be saved after retrying failed persistence.');
+    check($cache->forgotten === $setting->writes, 'A successful retry evicts only the instance settings it persisted.');
     check(array_column($sidebar->definitions(), 'id') === ['sidebar-new'], 'The successful retry replaces the existing sidebar group.');
     check(json_decode($setting->values[$fieldKey], true)['groups'] === ['sidebar-new' => ['type']], 'Field layout validation uses the newly saved sidebar group.');
+    check($tabs->getTabWidgets() === ['files' => ['headline'], 'activeTab' => 'files'], 'Legacy tab widget order and active tab still persist.');
+    check(in_array('test.widget', json_decode($setting->values[$widgetKey], true)['regions']['files']['content'], true), 'An implicit widget home uses prospective tab visibility.');
+    check($setting->values[$fastOnboardingKey] === '1' && $setting->values[$panelOrderKey] === '["new-panel"]', 'Optional settings commit with the submitted layout.');
     check(array_map('count', $seenContexts) === [TodoTabRegistry::FILTER => 1, TodoSectionRegistry::FILTER => 2, $widgetHook => 1], 'Instance writes use one collection per distinct filter context.');
     check($seenContexts[TodoSectionRegistry::FILTER][0]['projectId'] === 0 && !array_key_exists('projectId', $seenContexts[TodoSectionRegistry::FILTER][1]), 'The two existing instance section contexts are preserved.');
 
     $failureHook = $widgetHook;
     $seenContexts = [];
     $instanceController->incomingRequest = new Request($instancePayload + ['resetLayout' => true]);
+    $instanceResetKeys = [
+        'leantimelib.todo.detail.tabOrder', 'leantimelib.todo.detail.disabledTabs', 'leantimelib.todo.detail.tabWidgets',
+        $widgetKey, $sidebarKey, $fieldKey, 'leantimelib.todo.detail.sectionOrder', 'leantimelib.todo.detail.disabledSections',
+    ];
+    $setting->values['leantimelib.todo.detail.sectionOrder'] = '["healthy-section"]';
+    $beforeInstanceReset = $setting->values;
+    $setting->writes = [];
+    $cache->forgotten = [];
+    $setting->failingKey = $instanceResetKeys[1];
+    [$status] = $instanceController->post([]);
+    check($status === 500 && $setting->writes === array_slice($instanceResetKeys, 0, 2), 'A failed instance reset attempts deletion before the rollback.');
+    check($setting->values === $beforeInstanceReset && $cache->forgotten === [] && $seenContexts === [], 'A failed reset preserves settings and skips both discovery and cache eviction.');
+
+    $setting->failingKey = null;
     [$status, $result] = $instanceController->post([]);
     check($status === 200 && $result === ['saved' => true, 'reset' => true] && $seenContexts === [], 'Instance reset bypasses discovery even while a provider is failing.');
+    check($cache->forgotten === $instanceResetKeys && $setting->values === array_diff_key($beforeInstanceReset, array_flip($instanceResetKeys)), 'A successful reset removes only the eight instance layout keys and evicts their cache entries.');
+
+    $instanceController->incomingRequest = new Request($instancePayload + ['resetLayout' => true], false);
+    check($instanceController->post([]) === BASE_URL.'/LeanLib/settings' && $instanceController->tpl->notifications === [['To-do layout reset to defaults.', 'success']], 'The native form reset preserves its settings redirect and notification.');
 
     $tabOrderKey = 'leantimelib.todo.detail.tabOrder';
     $tabDisabledKey = 'leantimelib.todo.detail.disabledTabs';
@@ -437,6 +501,7 @@ namespace {
     $setting->values[$widgetKey] = '{"regions":{"missing-tab":{"content":["healthy.widget"]}},"parked":[]}';
     $instancePayload['tabOrder'] = json_decode($savedDisabled, true, 512, JSON_THROW_ON_ERROR);
     $instancePayload['tabEnabled'] = [];
+    unset($instancePayload['projectIntegrationOrder'], $instancePayload['sidebarSectionsPresent']);
     $instanceController->incomingRequest = new Request($instancePayload);
     $setting->writes = [];
     $beforeUnavailableSave = $setting->values;
@@ -452,6 +517,7 @@ namespace {
     [$status, $result] = $instanceController->post([]);
     check($status === 200 && $result === ['saved' => true], 'Complete discovery allows an unrelated save while the saved visible provider tab is unavailable.');
     check($setting->values[$tabOrderKey] === $savedOrder && $setting->values[$tabDisabledKey] === $savedDisabled, 'The unrelated save preserves the unavailable tab preference.');
+    check(! in_array($panelOrderKey, $setting->writes, true) && ! in_array($sidebarKey, $setting->writes, true), 'An older caller may omit the optional panel order and sidebar definitions.');
     check(json_decode($setting->values[$widgetKey], true)['regions']['missing-tab']['content'] === ['healthy.widget'], 'The unrelated save also preserves the dormant widget owner.');
     check(count($seenContexts[TodoTabRegistry::FILTER]) === 1, 'Recovery validation and writes reuse one tab collection.');
     check(count($seenContexts[$widgetHook]) === 1, 'Widget validation and dormant placement saves reuse one collection.');
