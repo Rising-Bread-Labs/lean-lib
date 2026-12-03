@@ -3,13 +3,13 @@
 namespace Leantime\Plugins\LeanLib\Services;
 
 use Illuminate\Support\Facades\Log;
-use Leantime\Core\Events\EventDispatcher;
 use Throwable;
 
 /** Provider-owned connection panels for the signed-in user's own account. */
 class AccountIntegrationRegistry
 {
-    public const FILTER = 'leantime.plugins.leantimelib.user.integrations.accounts';
+    private const FILTER_NAME = 'plugins.leantimelib.user.integrations.accounts';
+    public const FILTER = 'leantime.'.self::FILTER_NAME;
     private const TAB_ID = 'leantimelibConnectedAccounts';
 
     /** @return array<int, array{id:string,label:string,description:string,order:int,view:?string,data:mixed,render:mixed}> */
@@ -18,16 +18,7 @@ class AccountIntegrationRegistry
         $userId = (int) session('userdata.id', 0);
         if ($userId < 1) return [];
 
-        $contributions = EventDispatcher::dispatch_filter(
-            self::FILTER,
-            [],
-            ['userId' => $userId, 'scope' => 'self'],
-            'leantime'
-        );
-        if (!is_array($contributions)) {
-            Log::error('Leantime Library received an invalid account integration contribution list.');
-            return [];
-        }
+        $contributions = ProviderContributionCollector::collect(self::FILTER_NAME, ['userId' => $userId, 'scope' => 'self']);
 
         $entries = [];
         $seen = [];
