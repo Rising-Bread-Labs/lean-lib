@@ -13,7 +13,7 @@ Under **Settings → Actions → General → Workflow permissions**, enable **Al
 ## Verify and publish
 
 1. After the release PR merges, run **Release candidate** on the default branch. Leave `publish` off to rehearse. If you supply `version`, it must match Composer. Before building the archive, the workflow checks that the release scope matches that version and that the checked-out commit includes the recorded base and required merges.
-2. Review the rehearsal results and the source commit shown in the run summary. Run **Release candidate** again with `publish` enabled, the intended `version`, and that full commit SHA in `candidate_sha`. If the default branch advances before the publish run starts, review and rehearse the new commit. The publish run builds one archive and tests it on disposable Leantime with a fresh install and a folder upgrade. GitHub publishes that archive and its SHA-256 checksum after both checks pass.
+2. Review the rehearsal results and the source commit shown in the run summary. Run **Release candidate** again with `publish` enabled, the intended `version`, and that full commit SHA in `candidate_sha`. If the default branch advances before you dispatch the publish run, review and rehearse the new commit. The publish run builds one archive and tests it on disposable Leantime with a fresh install and a folder upgrade. GitHub publishes that archive and its SHA-256 checksum after both checks pass.
 
 If publication fails after creating the tag, retry the same workflow run so the tested commit stays fixed. Check for an incomplete GitHub release draft before retrying.
 
