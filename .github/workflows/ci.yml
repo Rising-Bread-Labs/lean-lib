@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   deterministic:
+    name: LeanLib unit tests and lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +34,7 @@ jobs:
         run: php -d phar.readonly=0 tests/run.php
 
   authenticated-smoke:
+    name: Leantime browser tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -64,7 +66,8 @@ jobs:
           cache-dependency-path: tests/smoke/package-lock.json
       - run: npm ci
         if: steps.scope.outputs.docs_only != 'true'
-      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Set up pinned Chromium
+        run: ./install-ci-browser.sh
         if: steps.scope.outputs.docs_only != 'true'
       - run: ./run.sh
         if: steps.scope.outputs.docs_only != 'true'
