@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Leantime\Core\Events {
     class EventDispatcher
     {
+        public static array $fixtureSections = [];
+
         public static function getFilterRegistry(): array
         {
             return [
@@ -23,6 +25,11 @@ namespace Leantime\Core\Events {
 
         public static function dispatch_filter(string $hook, array $entries, array $context, string $namespace): array
         {
+            if ($hook === 'plugins.leantimelib.todo.detail.sections') {
+                foreach (self::$fixtureSections as $id) {
+                    $entries[] = ['id' => $id, 'label' => $id, 'render' => static fn (): string => 'Fixture section'];
+                }
+            }
             if ($hook === 'plugins.leantimelib.todo.detail.sections' && ($context['projectId'] ?? 0) === 42) {
                 $entries[] = ['id' => 'project-checklist', 'label' => 'Project checklist', 'render' => static fn (): string => 'Checklist'];
             }
@@ -77,9 +84,11 @@ namespace Leantime\Domain\Setting\Services {
 }
 
 namespace {
+    use Leantime\Core\Events\EventDispatcher;
     use Leantime\Domain\Setting\Services\Setting;
     use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoLayoutEditor;
+    use Leantime\Plugins\LeanLib\Services\TodoProviderDiscovery;
     use Leantime\Plugins\LeanLib\Services\TodoSectionRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoSidebarSectionRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoTabRegistry;
@@ -208,6 +217,67 @@ namespace {
     $submitted['sidebar'] = previewWidgetIds(41, '//*[@data-library-zone="sidebar"]//*[@data-widget-id]');
     expectSame(true, $fields->saveLayout($submitted, 41), 'Saving the unchanged grouped sidebar succeeds.');
     expectSame(false, $fields->hasProjectOverride(41), 'Flattening grouped children does not change inherited order.');
+
+    $known = 'fixture-known';
+    $missing = 'fixture-missing';
+    $parked = 'fixture-parked';
+    $unknown = 'fixture-never-registered';
+    EventDispatcher::$fixtureSections = [$known, $missing, $parked];
+    $sectionKeys = TodoSectionRegistry::instanceLayoutKeys();
+    $sections->saveOrder([$known, $missing, $parked]);
+    $instance = $fields->getLayout();
+    $instance['sidebar'] = array_values(array_diff($instance['sidebar'], [$known, $missing, $parked]));
+    array_splice($instance['sidebar'], 1, 0, [$known, $missing]);
+    $instance['hidden'] = [$parked];
+    $instance['groups']['organization'] = ['project', $missing, 'type', $parked];
+    expectSame(true, $fields->saveLayout($instance), 'Save positioned and parked instance sections.');
+    $legacyOrder = array_values(array_diff($instance['sidebar'], ['organization', 'schedule']));
+    $setting->saveSetting($legacyKey, json_encode(['ticketdetails' => $legacyOrder], JSON_THROW_ON_ERROR));
+    $renderedSidebar = $fields->getRenderedLayout(null, $tabs->getTabWidgets())['sidebar'];
+
+    $explicit = $instance;
+    $explicit['groups']['organization'] = ['type', $missing, 'project', $parked];
+    expectSame(true, $fields->saveLayout($explicit, 43), 'Save a distinct project group order.');
+    $sections->setProjectLayout(44, [$missing, $known, $parked], [$parked]);
+    $sectionProjectKeys = TodoSectionRegistry::projectLayoutKeys(44);
+
+    EventDispatcher::$fixtureSections = [$known];
+    $submitted = $fields->getRenderedLayout(null, $tabs->getTabWidgets());
+    expectSame(false, in_array($missing, $submitted['sidebar'], true), 'Unavailable controls stay out of the runtime layout.');
+    expectSame(false, str_contains($editor->renderGlobalControls([], []), 'data-widget-id="'.$missing.'"'), 'Unavailable controls stay out of the editor.');
+    $submitted['sidebar'][] = $unknown;
+    $submitted['groups']['organization'][] = $unknown;
+    $discovery = new TodoProviderDiscovery();
+    $planned = $fields->planInstanceLayout($submitted, $discovery, null);
+    expectSame(true, is_array($planned), 'The native instance save planner handles unavailable providers.');
+    $withoutOrganization = array_values(array_filter($sidebar->definitions(), static fn (array $group): bool => $group['id'] !== 'organization'));
+    $withoutGroup = $fields->planInstanceLayout($submitted, $discovery, $withoutOrganization);
+    $deleted = json_decode($withoutGroup['changes'][TodoFieldRegistry::INSTANCE_LAYOUT_KEY], true, flags: JSON_THROW_ON_ERROR);
+    expectSame(false, isset($deleted['groups']['organization']) || in_array('organization', $deleted['sidebar'], true), 'An intentionally removed Library group does not return during preservation.');
+    foreach ($planned['changes'] as $key => $value) $setting->saveSetting($key, $value);
+    $setting->saveSetting($legacyKey, $tabs->planTabWidgets(['ticketdetails' => $submitted['sidebar']], $tabs->getTabs(null, true), $planned['fields']));
+    expectSame([$parked], json_decode($setting->getSetting($sectionKeys['disabled']), true), 'Unrelated instance save preserves unavailable visibility.');
+    expectSame($renderedSidebar, json_decode($setting->getSetting(TodoFieldRegistry::INSTANCE_LAYOUT_KEY), true)['sidebar'], 'Instance planner restores unavailable positions without accepting arbitrary new IDs.');
+    expectSame($instance['groups']['organization'], json_decode($setting->getSetting(TodoFieldRegistry::INSTANCE_LAYOUT_KEY), true)['groups']['organization'], 'Instance planner restores unavailable group slots.');
+    expectSame($legacyOrder, $tabs->getTabWidgets()['ticketdetails'], 'Legacy field ordering also survives the instance editor save.');
+    $sections->saveOrder([$known, $unknown]);
+    expectSame([$known, $missing, $parked], json_decode($setting->getSetting($sectionKeys['order']), true), 'Section order retains saved unavailable IDs.');
+
+    $inherited = $fields->getRenderedLayout(45, $tabs->getTabWidgets(45));
+    expectSame(null, $fields->planProjectLayout(45, $inherited, new TodoProviderDiscovery()), 'An unchanged project with unavailable sections keeps inheriting.');
+    $setting->saveSetting(TodoFieldRegistry::projectLayoutKey(46), '{}');
+    $emptyProject = $fields->planProjectLayout(46, $fields->getLayout(46), new TodoProviderDiscovery());
+    expectSame(true, is_string($emptyProject) && !str_contains($emptyProject, $missing), 'An explicit empty project layout does not acquire unavailable instance sections.');
+    $project = $fields->getLayout(43);
+    expectSame(true, $fields->saveLayout($project, 43), 'An unrelated project edit preserves its distinct groups.');
+    $sections->setProjectLayout(44, [$known], []);
+    expectSame([$missing, $known, $parked], json_decode($setting->getSetting($sectionProjectKeys[1], 'null'), true), 'A known edit preserves unavailable project section order.');
+    expectSame(true, json_decode($setting->getSetting($sectionProjectKeys[0], 'null'), true)[$parked] ?? null, 'A known edit preserves an unavailable explicit project visibility choice.');
+
+    EventDispatcher::$fixtureSections = [$known, $missing, $parked];
+    expectSame($renderedSidebar, $fields->getRenderedLayout(null, $tabs->getTabWidgets())['sidebar'], 'Returning sections recover their instance positions.');
+    expectSame([$parked], $fields->getLayout()['hidden'], 'A returning disabled section remains parked.');
+    expectSame($explicit['groups']['organization'], $fields->getLayout(43)['groups']['organization'], 'Returning sections recover their distinct project group slots.');
 
     if ($failures !== []) throw new RuntimeException(implode(PHP_EOL, $failures));
     echo "Project To-do field order passed.\n";
