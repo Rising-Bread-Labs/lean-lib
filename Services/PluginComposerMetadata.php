@@ -20,6 +20,29 @@ final class PluginComposerMetadata
     }
 
     /** @return list<string> */
+    public static function registrationErrors(\stdClass $metadata): array
+    {
+        $errors = [];
+        foreach (['name', 'description', 'version', 'homepage'] as $field) {
+            if (! is_string($metadata->$field ?? null)) {
+                $errors[] = sprintf('Add a string "%s" field to composer.json.', $field);
+            } elseif (in_array($field, ['name', 'version'], true) && trim($metadata->$field) === '') {
+                $errors[] = sprintf('The %s field must not be empty.', $field);
+            }
+        }
+
+        if (is_string($metadata->homepage ?? null) && trim($metadata->homepage) !== '') {
+            $homepage = trim($metadata->homepage);
+            if (filter_var($homepage, FILTER_VALIDATE_URL) === false
+                || ! in_array(strtolower((string) parse_url($homepage, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+                $errors[] = 'The homepage field must be an HTTP or HTTPS URL, or an empty string.';
+            }
+        }
+
+        return array_merge($errors, self::authorErrors($metadata->authors ?? null));
+    }
+
+    /** @return list<string> */
     public static function authorErrors(mixed $authors): array
     {
         // Decode as objects so a JSON object, including {}, cannot become an author list.
