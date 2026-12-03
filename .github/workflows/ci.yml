@@ -64,10 +64,24 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: tests/smoke/package-lock.json
-      - run: npm ci
+      - name: Prepare browser and pinned host images
         if: steps.scope.outputs.docs_only != 'true'
-      - name: Set up pinned Chromium
-        run: ./install-ci-browser.sh
-        if: steps.scope.outputs.docs_only != 'true'
-      - run: ./run.sh
+        shell: bash
+        run: |
+          (
+            started=$SECONDS
+            docker compose pull --policy missing --quiet
+            printf 'Pinned host images ready in %ds\n' "$((SECONDS - started))"
+          ) &
+          image_pull=$!
+
+          started=$SECONDS
+          browser_status=0
+          (npm ci && ./install-ci-browser.sh) || browser_status=$?
+          printf 'Browser preparation finished in %ds (exit %d)\n' "$((SECONDS - started))" "$browser_status"
+
+          wait "$image_pull"
+          exit "$browser_status"
+      - name: Run browser tests
+        run: ./run.sh
         if: steps.scope.outputs.docs_only != 'true'
