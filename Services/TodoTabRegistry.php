@@ -142,17 +142,22 @@ class TodoTabRegistry
         }
         unset($tab);
 
-        // A previously visible provider tab can disappear between requests.
-        if (! in_array(true, array_column($normalized, 'enabled'), true)) {
-            foreach ($normalized as $index => $tab) {
-                if ($tab['id'] === 'ticketdetails') {
-                    $normalized[$index]['enabled'] = true;
-                    break;
-                }
+        return $includeDisabled ? $normalized : $this->visibleTabs($normalized);
+    }
+
+    /** Runtime fallback when a saved selection has no registered tabs. */
+    public function visibleTabs(array $tabs): array
+    {
+        $visible = array_values(array_filter($tabs, static fn (array $tab): bool => $tab['enabled']));
+        if ($visible !== []) return $visible;
+
+        foreach ($tabs as $tab) {
+            if ($tab['id'] === 'ticketdetails') {
+                $tab['enabled'] = true;
+                return [$tab];
             }
         }
-        if (! $includeDisabled) $normalized = array_values(array_filter($normalized, static fn (array $tab): bool => $tab['enabled']));
-        return $normalized;
+        return [];
     }
 
     public function saveOrder(array $requestedOrder, ?TodoProviderDiscovery $discovery = null): bool
@@ -160,7 +165,14 @@ class TodoTabRegistry
         $tabs = $this->tabsForSave($discovery);
         if ($tabs === null) return false;
         $availableIds = array_column($tabs, 'id');
-        return $this->settings->saveSetting(self::ORDER_SETTING, json_encode($this->normalizeOrder($requestedOrder, $availableIds), JSON_THROW_ON_ERROR));
+        $order = $this->normalizeOrder($requestedOrder, $availableIds, $this->readSavedOrder());
+        return $this->settings->saveSetting(self::ORDER_SETTING, json_encode($order, JSON_THROW_ON_ERROR));
+    }
+
+    public function canSaveEnabled(array $enabledIds, ?TodoProviderDiscovery $discovery = null): bool
+    {
+        $tabs = $this->tabsForSave($discovery);
+        return $tabs !== null && $this->enabledSelection($enabledIds, array_column($tabs, 'id')) !== null;
     }
 
     public function saveEnabled(array $enabledIds, ?TodoProviderDiscovery $discovery = null): bool
@@ -168,10 +180,29 @@ class TodoTabRegistry
         $tabs = $this->tabsForSave($discovery);
         if ($tabs === null) return false;
         $availableIds = array_column($tabs, 'id');
-        $enabledIds = array_values(array_intersect($availableIds, array_filter($enabledIds, 'is_string')));
-        if ($enabledIds === []) return false;
-        $disabledIds = array_values(array_diff($availableIds, $enabledIds));
+        $enabled = $this->enabledSelection($enabledIds, $availableIds);
+        if ($enabled === null) return false;
+        if ($enabled === []) return true;
+        $disabledIds = array_values(array_unique(array_merge(
+            array_diff($this->readDisabledIds(), $availableIds),
+            array_diff($availableIds, $enabled),
+        )));
         return $this->settings->saveSetting(self::DISABLED_SETTING, json_encode($disabledIds, JSON_THROW_ON_ERROR));
+    }
+
+    private function enabledSelection(array $requested, array $available): ?array
+    {
+        $enabled = array_values(array_intersect($available, array_filter($requested, 'is_string')));
+        if ($enabled !== []) return $enabled;
+        $disabled = $this->readDisabledIds();
+        $savedVisible = array_diff($this->readSavedOrder(), $disabled);
+        return $requested === [] && $this->isUnavailableSelection($savedVisible, $available)
+            && array_diff($available, $disabled) === [] ? [] : null;
+    }
+
+    private function isUnavailableSelection(array $visible, array $available): bool
+    {
+        return $visible !== [] && array_intersect($visible, $available) === [];
     }
 
     public function setProjectLayout(int $projectId, array $requestedOrder, array $visibleIds): bool
@@ -182,22 +213,28 @@ class TodoTabRegistry
     /** Returns null for invalid input and false when discovery or storage fails. */
     public function saveProjectLayout(int $projectId, array $requestedOrder, array $visibleIds, ?TodoProviderDiscovery $discovery = null): ?bool
     {
-        if ($projectId < 1 || $visibleIds === []) return null;
+        if ($projectId < 1) return null;
         $tabs = $this->tabsForSave($discovery);
         if ($tabs === null) return false;
         $available = array_column($tabs, 'id');
-        $visibleIds = array_values(array_intersect($available, array_filter($visibleIds, 'is_string')));
-        if ($visibleIds === []) return null;
-        $order = $this->normalizeOrder($requestedOrder, $available);
-        $defaults = array_column($tabs, 'id');
-        $defaultVisible = array_column(array_filter($tabs, static fn (array $tab): bool => $tab['defaultEnabled']), 'id');
+        $instanceOrder = $this->readSavedOrder();
+        $defaults = $this->normalizeOrder($available, $available, $instanceOrder);
+        $defaultVisible = array_values(array_diff($defaults, $this->readDisabledIds()));
+        $saved = $this->readProjectLayout($projectId);
+        $savedOrder = is_array($saved['order'] ?? null) ? $saved['order'] : $instanceOrder;
+        $savedVisible = is_array($saved['visible'] ?? null) ? $saved['visible'] : $defaultVisible;
+        $visible = array_values(array_intersect($available, array_filter($visibleIds, 'is_string')));
+        if ($visible === [] && ($visibleIds !== [] || ! $this->isUnavailableSelection($savedVisible, $available))) return null;
+
+        $order = $this->normalizeOrder($requestedOrder, $available, $savedOrder);
         $layout = [];
         if ($order !== $defaults) $layout['order'] = $order;
-        $visibleSet = $visibleIds;
-        $defaultVisibleSet = $defaultVisible;
-        sort($visibleSet);
-        sort($defaultVisibleSet);
-        if ($visibleSet !== $defaultVisibleSet) $layout['visible'] = $visibleIds;
+        if ($visible === []) {
+            if (is_array($saved['visible'] ?? null)) $layout['visible'] = $savedVisible;
+        } else {
+            $visible = array_merge($visible, array_diff($savedVisible, $available));
+            if (array_diff($visible, $defaultVisible) !== [] || array_diff($defaultVisible, $visible) !== []) $layout['visible'] = $visible;
+        }
         $key = 'projectsettings.'.$projectId.self::PROJECT_LAYOUT_SUFFIX;
         if ($layout === []) {
             $this->settings->deleteSetting($key);
@@ -287,11 +324,14 @@ class TodoTabRegistry
         return is_array($layout) ? $layout : [];
     }
 
-    private function normalizeOrder(array $requested, array $available): array
+    private function normalizeOrder(array $requested, array $available, array $saved): array
     {
         $order = [];
         foreach ($requested as $id) if (is_string($id) && in_array($id, $available, true) && ! in_array($id, $order, true)) $order[] = $id;
         foreach ($available as $id) if (! in_array($id, $order, true)) $order[] = $id;
+        foreach (array_values($saved) as $index => $id) {
+            if (is_string($id) && ! in_array($id, $order, true)) array_splice($order, $index, 0, [$id]);
+        }
         return $order;
     }
 

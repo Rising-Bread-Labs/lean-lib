@@ -131,14 +131,9 @@ class Settings extends Controller
             return $this->tpl->display('leanlib.settings');
         }
 
-        if (! filter_var($validated['resetLayout'] ?? false, FILTER_VALIDATE_BOOLEAN)
-            && empty($validated['tabEnabled'])) {
-            if ($wantsJson) return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
-            $this->assignPageData('Keep at least one To-do tab visible.');
-            return $this->tpl->display('leanlib.settings');
-        }
-
-        if (filter_var($validated['resetLayout'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+        $resetLayout = filter_var($validated['resetLayout'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $enabledTabs = $validated['tabEnabled'] ?? [];
+        if ($resetLayout) {
             $this->registry->resetLayout();
             $this->sidebarSectionRegistry->resetDefinitions();
             $this->fieldRegistry->resetLayout();
@@ -155,6 +150,11 @@ class Settings extends Controller
             $this->assignPageData($message);
             return $this->tpl->display('leanlib.settings');
         }
+        if ($enabledTabs === [] && ! $this->registry->canSaveEnabled([], $discovery)) {
+            if ($wantsJson) return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
+            $this->assignPageData('Keep at least one To-do tab visible.');
+            return $this->tpl->display('leanlib.settings');
+        }
 
         $order = $validated['tabOrder'] ?? [];
         $failureLogged = false;
@@ -162,7 +162,7 @@ class Settings extends Controller
             $sidebarSectionsSaved = ! filter_var($validated['sidebarSectionsPresent'] ?? false, FILTER_VALIDATE_BOOLEAN)
                 || $this->sidebarSectionRegistry->saveDefinitions($validated['sidebarSections'] ?? []);
             $tabsSaved = is_array($order) && $this->registry->saveOrder($order, $discovery);
-            $tabsEnabledSaved = $this->registry->saveEnabled($validated['tabEnabled'] ?? [], $discovery);
+            $tabsEnabledSaved = $this->registry->saveEnabled($enabledTabs, $discovery);
             $fieldLayoutSaved = $this->fieldRegistry->saveLayout([
                 'main' => $validated['fieldLayout']['main'] ?? [],
                 'auxiliary' => $validated['fieldLayout']['auxiliary'] ?? [],
@@ -238,7 +238,7 @@ class Settings extends Controller
             ->title('lean-lib')
             ->description('One place to manage how enabled Leantime plugins and native interface components fit together.')
             ->footer(true)
-            ->footerAction('Check for updates', BASE_URL.'/LeanLib/plugins/check-for-updates', csrf_token())
+            ->footerAction('Refresh metadata', BASE_URL.'/LeanLib/plugins/check-for-updates', csrf_token())
             ->insert(
                 SettingsPageBlock::section('General improvements', 'Optional changes to Leantime’s navigation and onboarding.'),
                 SettingsPageBlock::checkbox('fastOnboarding', 'Fast Onboarding', 'Skip appearance and schedule steps, avoid creating a starter “My Project,” and let users adjust their schedule later in Profile settings.'),

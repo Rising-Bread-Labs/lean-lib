@@ -90,7 +90,7 @@ class TodoWidgetRegistry
         $saved ??= $this->readLayout(self::SETTING) ?? [];
         $tabs = $this->tabs->getTabs($ticket, true, $projectId, $discovery);
         $widgets = $this->collectDefinitions($ticket, $tabs, $discovery);
-        $visibleTabs = array_column(array_filter($tabs, static fn (array $tab): bool => $tab['enabled']), 'id');
+        $visibleTabs = array_column($this->tabs->visibleTabs($tabs), 'id');
         $tabs = array_column($tabs, 'id');
         $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
         $parked = array_values(array_intersect(array_filter($savedParked, 'is_string'), array_keys($widgets)));

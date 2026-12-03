@@ -16,7 +16,7 @@ after(async () => {
     if (browser) await browser.close();
 });
 
-async function openEditor(context, project) {
+async function openEditor(context, project, recovering = false) {
     const page = await browser.newPage();
     context.after(() => page.close());
     page.setDefaultTimeout(4000);
@@ -31,15 +31,16 @@ async function openEditor(context, project) {
             <button type="button" data-widget-${isParked ? 'add' : 'park'} aria-label="${action} ${label}">${action}</button>
             ${fields}</li>`;
     };
-    const details = tab('ticketdetails', 'Details', project);
+    const details = tab('ticketdetails', 'Details', project || recovering);
     const files = tab('files', 'Files', true);
-    const timesheet = tab('timesheet', 'Timesheet', false);
+    const timesheet = tab('timesheet', 'Timesheet', recovering);
     const editor = `<section data-library-workspace>
-        <ol data-library-zone="tabs">${project ? '' : details}${timesheet}</ol>
-        <section data-todo-preview-panel="ticketdetails"${project ? ' hidden' : ''}>Details preview</section>
-        <section data-todo-preview-panel="timesheet"${project ? '' : ' hidden'}>Timesheet preview</section>
+        <ol data-library-zone="tabs">${project || recovering ? '' : details}${recovering ? '' : timesheet}</ol>
+        <p data-todo-recovery-preview${recovering ? '' : ' hidden'}>The saved tabs are unavailable.</p>
+        <section data-todo-preview-panel="ticketdetails"${project && !recovering ? ' hidden' : ''}>Details preview</section>
+        <section data-todo-preview-panel="timesheet"${project && !recovering ? '' : ' hidden'}>Timesheet preview</section>
         <section data-todo-preview-panel="files" hidden>Files preview</section>
-        <ol data-library-zone="parked" data-todo-generic-region="parked">${files}${project ? details : ''}</ol>
+        <ol data-library-zone="parked" data-todo-generic-region="parked">${files}${project || recovering ? details : ''}${recovering ? timesheet : ''}</ol>
         <input name="tabWidgetsActive" type="hidden" data-todo-active-tab>
         </section>`;
     await page.setContent(project
@@ -107,4 +108,30 @@ test('project drag restoration and parking keep a visible preview and the saved 
     await page.getByRole('button', { name: 'Save project layout' }).press('Enter');
     const saved = await page.evaluate(() => JSON.parse(window.requests[0]));
     assert.deepEqual(saved.tabs, { order: ['ticketdetails', 'files', 'timesheet'], visible: ['ticketdetails'] });
+});
+
+test('recovery preview stays temporary until Details is explicitly restored', async (context) => {
+    for (const project of [false, true]) {
+        const page = await openEditor(context, project, true);
+        assert.equal(await page.locator(active).getAttribute('data-todo-preview-panel'), 'ticketdetails');
+        assert.ok(await page.locator('[data-todo-recovery-preview]').isVisible());
+
+        if (project) {
+            await page.getByRole('button', { name: 'Save project layout' }).press('Enter');
+            assert.deepEqual(await page.evaluate(() => JSON.parse(window.requests[0]).tabs.visible), []);
+        } else {
+            assert.deepEqual(await page.locator('form').evaluate((form) => new FormData(form).getAll('tabEnabled[]')), []);
+        }
+
+        await page.getByRole('button', { name: 'Show Details' }).press('Enter');
+        assert.ok(await page.locator('[data-todo-recovery-preview]').isHidden());
+        assert.deepEqual(await ids(page, visible), ['ticketdetails']);
+
+        if (project) {
+            await page.getByRole('button', { name: 'Save project layout' }).press('Enter');
+            assert.deepEqual(await page.evaluate(() => JSON.parse(window.requests[1]).tabs.visible), ['ticketdetails']);
+        } else {
+            assert.deepEqual(await page.locator('form').evaluate((form) => new FormData(form).getAll('tabEnabled[]')), ['ticketdetails']);
+        }
+    }
 });

@@ -313,5 +313,28 @@ namespace {
     $instanceController->incomingRequest = new Request($instancePayload + ['resetLayout' => true]);
     [$status, $result] = $instanceController->post([]);
     check($status === 200 && $result === ['saved' => true, 'reset' => true] && $seenContexts === [], 'Instance reset bypasses discovery even while a provider is failing.');
+
+    $tabOrderKey = 'leantimelib.todo.detail.tabOrder';
+    $tabDisabledKey = 'leantimelib.todo.detail.disabledTabs';
+    $savedOrder = '["files","missing-tab","ticketdetails","timesheet","healthy-tab"]';
+    $savedDisabled = '["files","ticketdetails","timesheet","healthy-tab"]';
+    $setting->values[$tabOrderKey] = $savedOrder;
+    $setting->values[$tabDisabledKey] = $savedDisabled;
+    $instancePayload['tabOrder'] = json_decode($savedDisabled, true, 512, JSON_THROW_ON_ERROR);
+    $instancePayload['tabEnabled'] = [];
+    $instanceController->incomingRequest = new Request($instancePayload);
+    $setting->writes = [];
+    $beforeUnavailableSave = $setting->values;
+    $failureHook = TodoTabRegistry::FILTER;
+    [$status] = $instanceController->post([]);
+    check($status === 503 && $setting->writes === [] && $setting->values === $beforeUnavailableSave, 'Failed discovery cannot authorize an unrelated save while a saved tab is unavailable.');
+
+    $failureHook = null;
+    $seenContexts = [];
+    [$status, $result] = $instanceController->post([]);
+    check($status === 200 && $result === ['saved' => true], 'Complete discovery allows an unrelated save while the saved visible provider tab is unavailable.');
+    check($setting->values[$tabOrderKey] === $savedOrder && $setting->values[$tabDisabledKey] === $savedDisabled, 'The unrelated save preserves the unavailable tab preference.');
+    check(count($seenContexts[TodoTabRegistry::FILTER]) === 1, 'Recovery validation and writes reuse one tab collection.');
+    check(array_column($tabs->getTabs(), 'id') === ['ticketdetails'], 'The live To-do still shows Details without saving it as visible.');
     echo "Project layout inheritance and save consistency passed.\n";
 }
