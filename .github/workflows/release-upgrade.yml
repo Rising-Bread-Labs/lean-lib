@@ -1,35 +1,158 @@
-name: Release upgrade rehearsal
+name: Release candidate
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Expected stable version (required to publish)
+        type: string
+      publish:
+        description: Publish the tested package as a GitHub release
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/release-upgrade.yml
       - composer.json
       - dist/mix-manifest.json
+      - scripts/package-release.sh
+      - scripts/set-release-version.mjs
+      - tests/smoke/compose.yaml
+      - tests/smoke/install-ci-browser.sh
+      - tests/smoke/package-lock.json
       - tests/smoke/run.sh
       - tests/smoke/upgrade/**
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  upgrade:
-    name: Leantime folder upgrade rehearsal
+  package:
+    name: Package LeanLib
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      archive: ${{ steps.package.outputs.archive }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - id: package
+        name: Build the release archive
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          PUBLISH: ${{ inputs.publish }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$PUBLISH" == "true" && ( -z "$REQUESTED_VERSION" || "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ) ]]; then
+            echo "Publishing requires an expected version and the default branch." >&2
+            exit 1
+          fi
+          version="$(node scripts/set-release-version.mjs --check)"
+          if [[ -n "$REQUESTED_VERSION" ]]; then
+            node scripts/set-release-version.mjs --check "$REQUESTED_VERSION"
+          fi
+          node tests/runtime-assets-test.mjs
+          archive="LeanLib-${version}.tar.gz"
+          package_dir="$RUNNER_TEMP/leanlib-release"
+          ./scripts/package-release.sh "$version" "$package_dir/$archive"
+          (cd "$package_dir" && sha256sum "$archive" > SHA256SUMS)
+          {
+            printf 'version=%s\n' "$version"
+            printf 'archive=%s\n' "$archive"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: leanlib-package-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/leanlib-release/
+          if-no-files-found: error
+          compression-level: 0
+
+  verify:
+    name: Packaged ${{ matrix.scenario }}
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: fresh install
+            history: 1
+            script: ./run.sh
+          - scenario: folder upgrade
+            history: 0
+            script: ./upgrade/run.sh
     defaults:
       run:
         working-directory: tests/smoke
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ matrix.history }}
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: tests/smoke/package-lock.json
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          path: ${{ runner.temp }}/leanlib-release/
+      - name: Verify the archive checksum
+        working-directory: ${{ runner.temp }}/leanlib-release/
+        run: sha256sum --check SHA256SUMS
       - run: npm ci
       - run: ./install-ci-browser.sh
-      - run: ./upgrade/run.sh
+      - name: Test the release archive
+        env:
+          LEANLIB_SMOKE_PACKAGE: ${{ runner.temp }}/leanlib-release/${{ needs.package.outputs.archive }}
+        run: ${{ matrix.script }}
+
+  publish:
+    name: Publish the tested archive
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [package, verify]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          path: ${{ runner.temp }}/leanlib-release/
+      - name: Tag and publish the verified package
+        working-directory: ${{ runner.temp }}/leanlib-release/
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+          ARCHIVE: ${{ needs.package.outputs.archive }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          tag="v$VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            echo "A GitHub release or draft already uses $tag." >&2
+            exit 1
+          fi
+
+          ref_api="repos/$GITHUB_REPOSITORY/git/ref/tags/$tag"
+          if tagged_commit="$(gh api "$ref_api" --jq .object.sha)"; then
+            if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
+              echo "$tag points to a different revision." >&2
+              exit 1
+            fi
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          gh release create "$tag" "$ARCHIVE" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "LeanLib $VERSION" --generate-notes
