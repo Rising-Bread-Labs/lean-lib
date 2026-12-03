@@ -18,7 +18,13 @@ class TodoWidgetRegistry
 
     public function definitions(mixed $ticket = null, ?int $projectId = null): array
     {
-        $tabs = array_column($this->tabs->getTabs($ticket, false, $projectId), 'id');
+        return $this->collectDefinitions($ticket, $this->tabs->getTabs($ticket, true, $projectId));
+    }
+
+    private function collectDefinitions(mixed $ticket, array $tabs): array
+    {
+        $defaultTab = array_column(array_filter($tabs, static fn (array $tab): bool => $tab['enabled']), 'id')[0] ?? 'ticketdetails';
+        $tabs = array_column($tabs, 'id');
         $contributions = EventDispatcher::dispatch_filter(self::FILTER, [], ['ticket' => $ticket], 'leantime');
         if (!is_array($contributions)) return [];
         $reserved = array_fill_keys(array_merge(TodoFieldRegistry::reservedWidgetIds(), $tabs), true);
@@ -38,7 +44,7 @@ class TodoWidgetRegistry
                 Log::error('Leantime Library skipped an invalid To-do widget contribution.', ['index' => $index]);
                 continue;
             }
-            $tab = is_string($widget['tab'] ?? null) && in_array($widget['tab'], $tabs, true) ? $widget['tab'] : ($tabs[0] ?? 'ticketdetails');
+            $tab = is_string($widget['tab'] ?? null) && in_array($widget['tab'], $tabs, true) ? $widget['tab'] : $defaultTab;
             if (!in_array($region, $this->regionsForTab($tab), true)) {
                 Log::error('Leantime Library skipped a To-do widget with an unsupported home region.', [
                     'widget_id' => $id,
@@ -70,11 +76,24 @@ class TodoWidgetRegistry
 
     public function layout(mixed $ticket = null, ?int $requestedProjectId = null): array
     {
+        return $this->resolveLayout($ticket, $requestedProjectId, false);
+    }
+
+    /** Include dormant placements so restoring a tab also restores its content. */
+    public function editorLayout(?int $projectId = null): array
+    {
+        return $this->resolveLayout(null, $projectId, true);
+    }
+
+    private function resolveLayout(mixed $ticket, ?int $requestedProjectId, bool $includeDisabled): array
+    {
         $projectId = $requestedProjectId ?? (int) (is_object($ticket) ? ($ticket->projectId ?? 0) : 0);
         $saved = $projectId > 0 ? $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) : null;
         $saved ??= $this->readLayout(self::SETTING) ?? [];
-        $tabs = array_column($this->tabs->getTabs($ticket, false, $projectId), 'id');
-        $widgets = $this->definitions($ticket, $projectId);
+        $tabs = $this->tabs->getTabs($ticket, true, $projectId);
+        $widgets = $this->collectDefinitions($ticket, $tabs);
+        $visibleTabs = array_column(array_filter($tabs, static fn (array $tab): bool => $tab['enabled']), 'id');
+        $tabs = array_column($tabs, 'id');
         $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
         $parked = array_values(array_intersect(array_filter($savedParked, 'is_string'), array_keys($widgets)));
         $parkedTargets = is_array($saved['parkedTargets'] ?? null) ? $saved['parkedTargets'] : [];
@@ -121,13 +140,15 @@ class TodoWidgetRegistry
                 ? $target['region'] : (isset($regions[$tab][$widgets[$id]['region']]) ? $widgets[$id]['region'] : 'content');
             $parkedTargets[$id] = ['tab' => $tab, 'region' => $region];
         }
+        if (! $includeDisabled) $regions = array_intersect_key($regions, array_flip($visibleTabs));
         return ['regions' => $regions, 'parked' => $parked, 'parkedTargets' => $parkedTargets, 'definitions' => $widgets];
     }
 
     public function saveLayout(array $regions, array $parked, ?int $projectId = null, array $requestedParkedTargets = []): bool
     {
-        $widgets = $this->definitions(null, $projectId);
-        $tabs = array_column($this->tabs->getTabs(null, false, $projectId), 'id');
+        $tabs = $this->tabs->getTabs(null, true, $projectId);
+        $widgets = $this->collectDefinitions(null, $tabs);
+        $tabs = array_column($tabs, 'id');
         $parked = array_values(array_unique(array_intersect(array_filter($parked, 'is_string'), array_keys($widgets))));
         $parkedTargets = [];
         foreach ($parked as $id) {
@@ -168,10 +189,12 @@ class TodoWidgetRegistry
                 foreach ($regions as $tab => $tabRegions) {
                     foreach ($tabRegions as $region => $ids) if ($ids === []) unset($regions[$tab][$region]);
                     if (($regions[$tab] ?? []) === []) unset($regions[$tab]);
+                    else ksort($regions[$tab]);
                 }
+                ksort($regions);
                 return $regions;
             };
-            $global = $this->layout();
+            $global = $this->editorLayout();
             if ($compact($normalized) === $compact($global['regions']) && $parked === $global['parked'] && $parkedTargets === $global['parkedTargets']) {
                 $this->reset($projectId);
                 return true;

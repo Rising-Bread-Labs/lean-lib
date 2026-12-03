@@ -141,6 +141,16 @@ class TodoTabRegistry
             $tab['enabled'] = $projectVisible === null ? $tab['defaultEnabled'] : in_array($tab['id'], $projectVisible, true);
         }
         unset($tab);
+
+        // A previously visible provider tab can disappear between requests.
+        if (! in_array(true, array_column($normalized, 'enabled'), true)) {
+            foreach ($normalized as $index => $tab) {
+                if ($tab['id'] === 'ticketdetails') {
+                    $normalized[$index]['enabled'] = true;
+                    break;
+                }
+            }
+        }
         if (! $includeDisabled) $normalized = array_values(array_filter($normalized, static fn (array $tab): bool => $tab['enabled']));
         return $normalized;
     }

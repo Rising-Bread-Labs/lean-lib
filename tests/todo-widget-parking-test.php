@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Leantime\Core\Events {
     class EventDispatcher
     {
+        public static bool $reviewTabEnabled = true;
+
         public static function dispatch_filter(string $hook, array $entries, array $context, string $namespace): array
         {
             if ($hook === 'plugins.leantimelib.gui.todo.widgets') {
@@ -15,7 +17,7 @@ namespace Leantime\Core\Events {
                     'render' => static fn (): string => '<p>Summary</p>',
                 ];
             }
-            if ($hook === 'plugins.leantimelib.todo.detail.tabs') {
+            if ($hook === 'plugins.leantimelib.todo.detail.tabs' && self::$reviewTabEnabled) {
                 $entries[] = [
                     'id' => 'example-review',
                     'label' => 'Review',
@@ -52,6 +54,7 @@ namespace Leantime\Domain\Setting\Services {
 }
 
 namespace {
+    use Leantime\Core\Events\EventDispatcher;
     use Leantime\Domain\Setting\Services\Setting;
     use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoLayoutEditor;
@@ -78,12 +81,14 @@ namespace {
 
     function app(string $class): object
     {
-        global $sections;
-        if ($class !== TodoSectionRegistry::class) {
-            throw new RuntimeException('Unexpected service '.$class);
-        }
-
-        return $sections;
+        global $sections, $fields, $sidebar, $widgets;
+        return match ($class) {
+            TodoSectionRegistry::class => $sections,
+            TodoFieldRegistry::class => $fields,
+            TodoSidebarSectionRegistry::class => $sidebar,
+            TodoWidgetRegistry::class => $widgets,
+            default => throw new RuntimeException('Unexpected service '.$class),
+        };
     }
 
     function check(bool $condition, string $message): void
@@ -145,6 +150,41 @@ namespace {
     check(str_contains($project, 'data-todo-generic-region="ticketdetails:sidebar"'), 'The restored Details tab must have its sidebar widget slot ready.');
     check(renderedTabs($editor->renderProjectControls(41, false), 'parked') === [], 'Readonly editors must not expose restoration controls.');
     check(renderedTabs($editor->renderProjectControls(42, true), 'tabs') === ['files', 'ticketdetails'], 'The other project must keep inheriting instance tabs.');
+
+    $placement = ['timesheet' => ['content' => [$id]]];
+    foreach ([null, 43] as $projectId) {
+        check($widgets->saveLayout($placement, [], $projectId), 'Move widget away from its default tab.');
+        $visible = ['files', 'ticketdetails'];
+        $tabsSaved = $projectId === null ? $tabs->saveEnabled($visible) : $tabs->setProjectLayout($projectId, $order, $visible);
+        check($tabsSaved && $widgets->saveLayout($placement, [], $projectId), 'Save placement on a parked tab.');
+        check(! isset($widgets->layout(null, $projectId)['regions']['timesheet']), 'Live widgets must exclude a parked tab.');
+        $editorLayout = $widgets->editorLayout($projectId);
+        check($editorLayout['regions']['timesheet']['content'] === [$id], 'A reload preserves dormant placement in the editor.');
+        $visible[] = 'timesheet';
+        $tabsSaved = $projectId === null ? $tabs->saveEnabled($visible) : $tabs->setProjectLayout($projectId, $order, $visible);
+        check($tabsSaved && $widgets->saveLayout($editorLayout['regions'], [], $projectId), 'Restore and save the tab from the reloaded layout.');
+        $restored = $widgets->layout(null, $projectId)['regions'];
+        check($restored['timesheet']['content'] === [$id] && $restored['files']['content'] === [], 'Restoring the tab must restore its widget without a duplicate.');
+    }
+    check(! $widgets->hasProjectLayout(43), 'Inheriting a dormant instance placement must not create a project override.');
+
+    check($tabs->setProjectLayout(44, $order, ['example-review']), 'A project may use only a provider tab.');
+    $tabKey = 'projectsettings.44.leantimelib.todo.detail.tabLayout';
+    $savedTabs = $settings->getSetting($tabKey);
+    EventDispatcher::$reviewTabEnabled = false;
+    $ticket = (object) ['projectId' => 44];
+    ob_start();
+    try {
+        $tabs->renderTabHeaders(['ticket' => $ticket]);
+        $headers = ob_get_contents();
+    } finally {
+        ob_end_clean();
+    }
+    check(str_contains($headers, '&quot;tabs&quot;:[&quot;ticketdetails&quot;]'), 'The live adapter must receive the native fallback after the provider disappears.');
+    check(renderedTabs($editor->renderProjectControls(44, true), 'tabs') === ['ticketdetails'], 'The editor must also offer the native fallback.');
+    check($settings->getSetting($tabKey) === $savedTabs, 'Recovery must preserve the original tab layout on disk.');
+    EventDispatcher::$reviewTabEnabled = true;
+    check(array_column($tabs->getTabs($ticket), 'id') === ['example-review'], 'Returning providers must recover their saved visibility.');
 
     echo "To-do tab and widget parking and inheritance passed.\n";
 }

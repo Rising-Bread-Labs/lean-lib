@@ -110,21 +110,25 @@ async function verifyProjectLayout(page, query) {
 
     await openProjectLayout(page, projectA);
     await first.locator(toggle).press('Space');
-    await todoTab(first, 'tabs', 'timesheet').locator('[data-widget-park]').press('Enter');
+    await todoTab(first, 'tabs', 'ticketdetails').locator('[data-widget-park]').press('Enter');
     const saveProject = first.locator('[data-project-layout-save]');
     await saveViaUi(page, projectSavePath, saveProject);
     await openProjectLayout(page, projectA);
-    const restoreTimesheet = todoTab(first, 'parked', 'timesheet').locator('[data-widget-add]');
-    await expect(restoreTimesheet).toBeVisible();
+    const restoreDetails = todoTab(first, 'parked', 'ticketdetails').locator('[data-widget-add]');
+    await expect(restoreDetails).toBeVisible();
+    await expect(first.locator(active)).toHaveCount(1);
+    await expect(first.locator(active)).toBeHidden();
     await openProjectLayout(page, projectB);
     await expect(second.locator(toggle)).not.toBeChecked();
-    await expect(todoTab(second, 'tabs', 'timesheet')).toHaveCount(1);
+    await expect(todoTab(second, 'tabs', 'ticketdetails')).toHaveCount(1);
     await openProjectLayout(page, projectA);
-    await restoreTimesheet.press('Enter');
+    await restoreDetails.press('Enter');
     await saveViaUi(page, projectSavePath, saveProject);
     await openProjectLayout(page, projectA);
-    await expect(todoTab(first, 'tabs', 'timesheet')).toHaveCount(1);
-    await expect(restoreTimesheet).toHaveCount(0);
+    await expect(todoTab(first, 'tabs', 'ticketdetails')).toHaveCount(1);
+    await expect(restoreDetails).toHaveCount(0);
+    await todoTab(first, 'tabs', 'ticketdetails').locator('.lt-library-widget__label').click();
+    await expect(first.locator(active)).toBeVisible();
 }
 
 module.exports = { verifyProjectLayout };

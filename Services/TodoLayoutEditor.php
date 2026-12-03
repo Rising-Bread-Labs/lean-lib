@@ -25,7 +25,7 @@ class TodoLayoutEditor
         $allTabs = $this->tabs->getTabs(null, true, $projectId);
         $tabWidgets = $this->tabs->getTabWidgets($projectId);
         $layout = $this->fields->getRenderedLayout($projectId, $tabWidgets);
-        $contentWidgetLayout = $this->contentWidgets->layout(null, $projectId);
+        $contentWidgetLayout = $this->contentWidgets->editorLayout($projectId);
         $sectionDefinitions = $this->sidebarSections->definitions();
         $sectionMap = array_column($sectionDefinitions, null, 'id');
         $hasProjectOverride = ! $global && ($this->fields->hasProjectOverride($projectId) || $this->tabs->hasProjectLayout($projectId) || $this->contentWidgets->hasProjectLayout($projectId));
@@ -113,8 +113,7 @@ class TodoLayoutEditor
 
     private function renderContentWidgetZones(array $layout, string $tabId, bool $global, bool $canEdit): string
     {
-        // A parked tab has no active widget placements, but its slots must be ready on restore.
-        $regions = $layout['regions'][$tabId] ?? array_fill_keys($tabId === 'ticketdetails' ? ['content', 'main', 'sidebar', 'auxiliary'] : ['content'], []);
+        $regions = $layout['regions'][$tabId] ?? [];
         $names = array_keys($regions);
         $html = '<section class="lt-library-generic-widgets"><h4>Plugin widget slots</h4><p class="lt-library-workspace__hint">Slots are active destinations on this tab. Parked widgets are out of the layout and return to their last valid destination when restored.</p><div class="lt-library-generic-widgets__grid">';
         foreach ($names as $region) {
