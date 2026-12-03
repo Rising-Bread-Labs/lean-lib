@@ -8,7 +8,7 @@ php -d phar.readonly=0 tests/run.php
 
 PHP tests matching `*.test.php` or `*-test.php` and Node tests matching `*-test.mjs` run in separate processes. The API compatibility checks and package preflight fixtures require no Leantime installation.
 
-The authenticated browser test requires Docker Compose v2, Node.js, and Chromium. Run it on an isolated development or CI machine.
+Run the browser suite on an isolated Linux development or CI machine with Bash, GNU tar, Docker Compose v2, and Node.js 22.
 
 ```sh
 cd tests/smoke
@@ -17,4 +17,4 @@ npx playwright install --with-deps chromium
 ./run.sh
 ```
 
-The runner uses the Leantime and MariaDB images pinned in [`smoke/compose.yaml`](smoke/compose.yaml). It publishes a temporary loopback port, installs the checkout under `app/Plugins/LeanLib`, and disposes of the stack after the run. Browser requests are restricted to that instance, and Leantime and MariaDB run on an internal network. Standalone browser tests matching `tests/*.test.cjs` run before the stack starts. Test accounts and plugin fixtures exist only in the disposable instance. Set `LEANLIB_CHROMIUM_EXECUTABLE` to use an already installed Chromium.
+The runner uses the Leantime and MariaDB images pinned in [`smoke/compose.yaml`](smoke/compose.yaml). It publishes a temporary loopback port, installs the checkout under `app/Plugins/LeanLib`, and disposes of the stack after the run. Browser requests are restricted to that instance, and Leantime and MariaDB run on an internal network. Standalone browser tests matching `tests/*.test.cjs` run before the stack starts. Test accounts and plugin fixtures exist only in the disposable instance. If Chromium is already installed, set `LEANLIB_CHROMIUM_EXECUTABLE` to its path and skip the Playwright browser installation.

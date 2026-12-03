@@ -2,9 +2,9 @@
 
 ## Plugin management
 
-LeanLib builds the list and detail views in Company Settings. Its controllers preflight package metadata and call Leantime's plugin service for installation, enablement, disablement, and removal. Leantime owns the registration record and runs the lifecycle hooks. [LeanLib controller](Controllers/Settings.php) · [Leantime plugin service](https://github.com/Leantime/leantime/blob/d147c3a3ce3037c35fa9cfc4e43069e3c55ed31c/app/Domain/Plugins/Services/Plugins.php#L944)
+LeanLib builds the list and detail views for Company Settings and the standalone manager. It checks package metadata before install and enable actions. Install, enable, disable, and remove delegate to Leantime's plugin service, which owns registration and lifecycle hooks. [LeanLib controller](Controllers/Settings.php) · [Leantime plugin service](https://github.com/Leantime/leantime/blob/e4763f16c36139bccdf03fc4e5b21edcd2774ac3/app/Domain/Plugins/Services/Plugins.php#L1968)
 
-The menu filter removes the native Apps link. Request middleware also redirects bookmarked native management routes. The standalone manager at `/LeanLib/integrations` is available while LeanLib is loaded. Disabling the database registration through Leantime's CLI restores native navigation. If `LEAN_PLUGINS` loads LeanLib, that deployment configuration also controls whether it loads. [Registration](register.php) · [Redirect middleware](Services/PluginManagementRedirect.php) · [Routes](routes.php)
+The menu filter removes the native Apps link. Request middleware redirects native management routes for users with plugin management permission. While LeanLib is loaded, `/LeanLib/integrations` provides a standalone manager if the embedded manager is unavailable. To restore native navigation for a database-managed install, run `php bin/leantime plugin:disable lean-lib` from the Leantime installation directory. If the deployment loads LeanLib through `LEAN_PLUGINS`, remove its entry from that configuration. [Registration](register.php) · [Redirect middleware](Services/PluginManagementRedirect.php) · [Routes](routes.php)
 
 ## Provider boundaries
 

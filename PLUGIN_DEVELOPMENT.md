@@ -2,6 +2,8 @@
 
 Register contributions during plugin boot. LeanLib supplies shared rendering and placement while enabled. Providers own their routes, data, authorization, validation, and writes. Keep network and database work in render or action handlers so collection filters stay inexpensive.
 
+Manager, GUI surface, Company Settings widget, Connected accounts, and Project Settings panel filters run in Leantime priority order. With Leantime's filter registry available, LeanLib logs a listener that throws or returns a non-array value and passes the last successful list to the next listener.
+
 ## Shared plugin settings page
 
 In the provider's settings controller, use `SettingsPage` and `SettingsPageBlock` from Settings API v3. The rendering route needs LeanLib's classes available.
@@ -35,7 +37,7 @@ Blocks include headings, descriptions, alerts, checkboxes, text, URL and number 
 
 ## Project Settings → Integrations panels
 
-Register a panel with a stable ID, a label, and a view or render callback. LeanLib supplies the outer panel.
+Register a panel with a stable ID, a label, and a view or render callback. LeanLib supplies the outer panel. If its renderer throws, the other panels remain available.
 
 ```php
 use Leantime\Core\Events\EventDispatcher;
@@ -55,11 +57,11 @@ EventDispatcher::add_filter_listener(
 );
 ```
 
-Use a stable provider-prefixed ID for each panel. `data` is optional and accepts an array or a callback that receives the project ID and returns an array. A `render` callback can take the same ID and return HTML instead. The filter context uses `projectId` set to `0` for instance ordering. LeanLib manages panel ordering and project order overrides. The provider owns its project settings and writes.
+Use a stable provider-prefixed ID for each panel. `data` is optional and accepts an array or a callback that receives the project ID and returns an array. A `render` callback can take the same ID and return HTML instead. The filter context uses `projectId` set to `0` for instance ordering. LeanLib manages panel ordering and project order overrides. If collection is incomplete, saving an order preserves positions for previously saved panels that are temporarily unavailable. The provider owns its project settings and writes.
 
 ## User account → Connected accounts
 
-Register a panel for the signed-in user's **Connected accounts** tab. LeanLib adds the tab when at least one valid contribution exists.
+Register a panel for the signed-in user's **Connected accounts** tab. LeanLib adds the tab when at least one valid contribution exists. If a panel fails to render, the other panels remain available.
 
 ```php
 use Leantime\Core\Events\EventDispatcher;
@@ -90,7 +92,7 @@ The filter runs for both the header and content of the current user's account pa
 
 Enabled providers can add an optional detail fragment through Plugin Manager Content API v1. The fragment appears between metadata and management controls on both **Company Settings → Integrations** and the standalone manager at `/LeanLib/integrations`.
 
-The manager and shared settings header read public Composer metadata. For a registered plugin, the manager, enablement preflight, and refresh use Leantime's recorded package format. Folder-only discovery and settings headers look for a loose manifest first, then a PHAR. Keep one package format per directory. The manager can fall back to the registered version, authors, and homepage if the manifest is unavailable.
+The manager and shared settings header read public Composer metadata. For a registered plugin, the manager, enablement preflight, and refresh use Leantime's recorded package format. Folder-only discovery and settings headers look for a loose manifest first, then a PHAR. Keep one package format per directory. The manager can fall back to registered version, authors, and homepage when the manifest is unavailable or those fields lack usable values. An empty author list or blank homepage explicitly clears that field. The displayed license comes from the package manifest.
 
 For install and enablement preflight, supply nonblank `name` and `version` strings, a `description` string, a `homepage` that is an HTTP(S) URL or an empty string, and a JSON `authors` array. Each author object needs a nonblank `name` and an `email` string containing a valid address or `""`. Use `[]` for no authors. Metadata refresh applies the same author checks.
 
@@ -115,7 +117,9 @@ EventDispatcher::add_filter_listener(
 
 Each entry needs `apiVersion: 1`, the exact Leantime folder ID in `pluginId`, and a trusted `render` callback that returns HTML. LeanLib uses the first valid definition for the selected enabled plugin. The renderer receives that `pluginId` and `scope` set to `plugin-manager`. On provider write routes, authorize the action, verify the CSRF token, and validate the submission. Escape untrusted data in the renderer. The plugin's settings link is available separately when present.
 
-Manager, GUI surface, and Company Settings widget filters run in Leantime priority order. A listener that throws or returns a non-array value is logged, and the next listener receives the last successful list. A failed manager renderer leaves the selected plugin's metadata and controls available.
+Selecting another plugin or using browser history can replace the detail HTML without reloading the page. Use normal links and forms for core actions. If you add JavaScript, load it outside the fragment and delegate events from a stable ancestor so it continues to work when the detail HTML changes. Inline scripts in the replacement HTML do not run. Put interactions that need their own page initialization on the provider's settings route.
+
+A failed manager renderer leaves the metadata and controls available.
 
 ## GUI customization surfaces
 
