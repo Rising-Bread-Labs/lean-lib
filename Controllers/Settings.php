@@ -51,6 +51,8 @@ class Settings extends Controller
     #[RequiresPermission(PluginsPermissions::MANAGE, global: true)]
     public function syncPluginMetadata()
     {
+        $this->requireValidSessionToken();
+
         try {
             $result = app(\Leantime\Plugins\LeanLib\Services\PluginMetadataSynchronizer::class)->syncInstalledPluginMetadata();
             return response()->json($result);
@@ -68,6 +70,8 @@ class Settings extends Controller
     #[RequiresPermission(PluginsPermissions::MANAGE, global: true)]
     public function post($params)
     {
+        $this->requireValidSessionToken();
+
         $wantsJson = request()->expectsJson();
         $input = $this->incomingRequest->only(['tabOrder', 'tabEnabled', 'fieldLayout', 'tabWidgets', 'tabWidgetsActive', 'todoContentWidgets', 'sidebarSectionsPresent', 'sidebarSections', 'projectIntegrationOrder', 'fastOnboarding', 'resetLayout']);
         try {
@@ -242,6 +246,8 @@ class Settings extends Controller
     #[RequiresPermission(PluginsPermissions::MANAGE, global: true)]
     public function saveCompanySettingsLayout(): mixed
     {
+        abort_unless(request()->isMethod('POST'), 405);
+
         $sessionToken = session()->token();
         $requestToken = request()->input('_token', request()->header('X-CSRF-TOKEN'));
         if (!is_string($sessionToken) || !is_string($requestToken) || !hash_equals($sessionToken, $requestToken)) {
@@ -359,11 +365,7 @@ class Settings extends Controller
 
     private function handlePluginAction(string $action): mixed
     {
-        $sessionToken = session()->token();
-        $requestToken = request()->input('_token', request()->header('X-CSRF-TOKEN'));
-        if (!is_string($sessionToken) || !is_string($requestToken) || !hash_equals($sessionToken, $requestToken)) {
-            abort(419, 'The session token is invalid. Refresh the page and try again.');
-        }
+        $this->requireValidSessionToken();
 
         $plugins = app(PluginService::class);
         $installed = $plugins->getAllPlugins();
@@ -439,6 +441,17 @@ class Settings extends Controller
         $nativeReturn = PluginManagerLocation::nativeAfterSelfAction($folder, $successfulAction);
 
         return $nativeReturn === null ? $this->managerRedirect($folder) : Frontcontroller::redirect($nativeReturn);
+    }
+
+    private function requireValidSessionToken(): void
+    {
+        abort_unless(request()->isMethod('POST'), 405);
+
+        $sessionToken = session()->token();
+        $requestToken = request()->input('_token', request()->header('X-CSRF-TOKEN'));
+        if (!is_string($sessionToken) || !is_string($requestToken) || !hash_equals($sessionToken, $requestToken)) {
+            abort(419, 'The session token is invalid. Refresh the page and try again.');
+        }
     }
 
     private function managerRedirect(string $folder): mixed
