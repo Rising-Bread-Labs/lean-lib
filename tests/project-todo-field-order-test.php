@@ -10,6 +10,21 @@ namespace Leantime\Core\Events {
             if ($hook === 'plugins.leantimelib.todo.detail.sections' && ($context['projectId'] ?? 0) === 42) {
                 $entries[] = ['id' => 'project-checklist', 'label' => 'Project checklist', 'render' => static fn (): string => 'Checklist'];
             }
+            if ($hook === 'plugins.leantimelib.gui.todo.widgets') {
+                $entries[] = [
+                    'id' => 'example.status',
+                    'label' => 'Example status',
+                    'tab' => 'ticketdetails',
+                    'render' => new class {
+                        public string $rendererState = 'Example renderer';
+
+                        public function __invoke(): string
+                        {
+                            return $this->rendererState;
+                        }
+                    },
+                ];
+            }
             return $entries;
         }
     }
@@ -82,19 +97,24 @@ namespace {
 
     function expectMainOrder(int $projectId, array $expected, string $case): void
     {
-        global $tabs;
-
         $previewOrder = previewWidgetIds($projectId, '//*[@data-library-zone="main"]/*[@data-widget-id]');
         expectSame($expected, array_slice($previewOrder, 0, count($expected)), $case.' preview order.');
 
+        $modal = liveModalLayout((object) ['projectId' => $projectId]);
+        expectSame($expected, array_slice($modal['fields']['main'], 0, count($expected)), $case.' live modal order.');
+    }
+
+    function liveModalLayout(object $ticket): array
+    {
+        global $tabs;
+
         ob_start();
-        $tabs->renderTabHeaders(['ticket' => (object) ['projectId' => $projectId]]);
+        $tabs->renderTabHeaders(['ticket' => $ticket]);
         $headers = ob_get_clean();
         if (!preg_match('/data-layout="([^"]+)"/', $headers, $matches)) {
             throw new RuntimeException('Missing native To-do modal layout configuration.');
         }
-        $modal = json_decode(html_entity_decode($matches[1], ENT_QUOTES, 'UTF-8'), true, 512, JSON_THROW_ON_ERROR);
-        expectSame($expected, array_slice($modal['fields']['main'], 0, count($expected)), $case.' live modal order.');
+        return json_decode(html_entity_decode($matches[1], ENT_QUOTES, 'UTF-8'), true, 512, JSON_THROW_ON_ERROR);
     }
 
     function previewWidgetIds(int $projectId, string $query): array
@@ -128,6 +148,12 @@ namespace {
     $instanceLegacy = '{"ticketdetails":["status","headline"]}';
     $projectLegacy = '{"ticketdetails":["priority","headline"]}';
     $setting->saveSetting($legacyKey, $instanceLegacy);
+
+    $ticket = (object) ['projectId' => 41];
+    $contentWidgets = $widgets->layout($ticket);
+    expectSame(true, is_callable($contentWidgets['definitions']['example.status']['render']), 'The server layout preserves the provider renderer.');
+    expectSame(['example.status'], $contentWidgets['regions']['ticketdetails']['content'], 'The provider widget is placed in Details.');
+    expectSame(['regions' => $contentWidgets['regions']], liveModalLayout($ticket)['contentWidgets'], 'The live modal receives only widget placement.');
 
     $raw = $fields->getLayout();
     $explicit = $raw;
