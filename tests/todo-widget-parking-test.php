@@ -37,15 +37,19 @@ namespace {
     require __DIR__.'/fixtures/provider-hook-runtime.php';
 
     $reviewTabEnabled = true;
+    $summaryWidgetEnabled = true;
     registerFilter(TodoTabRegistry::FILTER, 10, static function (array $entries) use (&$reviewTabEnabled): array {
         if ($reviewTabEnabled) {
             $entries[] = ['id' => 'example-review', 'label' => 'Review', 'render' => static fn (): string => '<p>Review</p>'];
         }
         return $entries;
     });
-    registerFilter('leantime.'.TodoWidgetRegistry::FILTER, 10, static fn (array $entries): array => [...$entries,
-        ['id' => 'example.summary', 'label' => 'Summary', 'tab' => 'files', 'render' => static fn (): string => '<p>Summary</p>'],
-    ]);
+    registerFilter('leantime.'.TodoWidgetRegistry::FILTER, 10, static function (array $entries) use (&$summaryWidgetEnabled): array {
+        if ($summaryWidgetEnabled) {
+            $entries[] = ['id' => 'example.summary', 'label' => 'Summary', 'tab' => 'files', 'render' => static fn (): string => '<p>Summary</p>'];
+        }
+        return $entries;
+    });
 
     define('BASE_URL', 'http://localhost');
 
@@ -196,6 +200,50 @@ namespace {
     $reviewTabEnabled = true;
     check(array_column($tabs->getTabs(), 'id') === ['example-review', 'ticketdetails'], 'Details remains explicitly visible after the provider returns.');
     check(array_column($tabs->getTabs($ticket), 'id') === ['example-review', 'ticketdetails'], 'Project choices and unavailable provider visibility both survive.');
+
+    check($tabs->saveEnabled(['files', 'example-review', 'ticketdetails']), 'Keep the default widget tab available during recovery.');
+    $providerPlacement = ['example-review' => ['content' => [$id]]];
+    check($widgets->saveLayout($providerPlacement, []), 'Place the widget on a provider tab.');
+    $reviewTabEnabled = false;
+    check($widgets->layout()['regions']['files']['content'] === [$id], 'Live rendering may temporarily use the native home.');
+    $editorMarkup = $editor->renderGlobalControls([], []);
+    check(! str_contains($editorMarkup, 'data-todo-content-widget="'.$id.'"'), 'The editor must not submit the temporary runtime placement.');
+    check($widgets->saveLayout([], [], 51) && ! $widgets->hasProjectLayout(51), 'An unrelated project save keeps inheriting the dormant position.');
+    $settings->saveSetting('projectsettings.53.leantimelib.todo.detail.contentWidgets', '{"regions":[],"parked":[]}');
+    check($widgets->editorLayout(53)['regions']['files']['content'] === [$id], 'An explicit empty project layout still uses the widget default.');
+    check($widgets->saveLayout($home, [], 53) && $widgets->hasProjectLayout(53), 'The explicit project key must not acquire an inherited dormant owner.');
+    check($widgets->saveLayout([], []), 'An unrelated instance save keeps the dormant position.');
+    $summaryWidgetEnabled = false;
+    check($widgets->saveLayout([], []), 'An unrelated save also works while the widget contribution is unavailable.');
+    $summaryWidgetEnabled = true;
+    $reviewTabEnabled = true;
+    check($widgets->layout()['regions']['example-review']['content'] === [$id], 'Returning provider restores the instance widget owner.');
+    check($widgets->layout(null, 51)['regions']['example-review']['content'] === [$id], 'Returning provider restores the inherited widget owner.');
+    check($widgets->layout(null, 53)['regions']['files']['content'] === [$id], 'The explicit project placement remains independent when the provider returns.');
+
+    check($widgets->saveLayout($home, []) && $widgets->saveLayout($providerPlacement, [], 52), 'Set a distinct project widget owner.');
+    $reviewTabEnabled = false;
+    check($widgets->saveLayout(['files' => ['unsupported' => [$id]]], [], 52) && $widgets->hasProjectLayout(52), 'An unrelated project save or invalid destination cannot discard a dormant override.');
+    $reviewTabEnabled = true;
+    check($widgets->layout(null, 52)['regions']['example-review']['content'] === [$id], 'Returning provider restores the distinct project widget owner.');
+    $reviewTabEnabled = false;
+    check($widgets->saveLayout(['ticketdetails' => ['content' => [$id]]], [], 52), 'An explicit project placement can supersede a dormant owner.');
+    $reviewTabEnabled = true;
+    $moved = $widgets->layout(null, 52)['regions'];
+    check($moved['ticketdetails']['content'] === [$id] && $moved['example-review']['content'] === [], 'An explicit move wins when the provider returns.');
+    $widgets->reset(52);
+    check(! $widgets->hasProjectLayout(52) && $widgets->layout(null, 52)['regions']['files']['content'] === [$id], 'An explicit reset still returns to instance inheritance.');
+
+    $providerTarget = [$id => ['tab' => 'example-review', 'region' => 'content']];
+    check($widgets->saveLayout([], [$id], null, $providerTarget), 'Park the widget with a provider return target.');
+    $reviewTabEnabled = false;
+    check($widgets->editorLayout()['parkedTargets'] === $providerTarget, 'Editor keeps the unavailable parked return target.');
+    check($widgets->saveLayout([], [$id], null, $providerTarget), 'An unrelated save keeps the unavailable parked return target.');
+    $summaryWidgetEnabled = false;
+    check($widgets->saveLayout([], []), 'A missing parked widget can be omitted while its return tab is unavailable.');
+    $summaryWidgetEnabled = true;
+    $reviewTabEnabled = true;
+    check($widgets->layout()['parkedTargets'] === $providerTarget, 'Returning providers recover the parked widget and its original return target.');
 
     echo "To-do tab and widget parking and inheritance passed.\n";
 }

@@ -93,6 +93,7 @@ class TodoLayoutEditor
                 else $html .= $this->fieldWidget($id, 'parked', $global, $canEdit, null, 'ticketdetails');
             }
             foreach ($contentWidgetLayout['parked'] as $id) {
+                if (!isset($contentWidgetLayout['definitions'][$id])) continue;
                 $target = $contentWidgetLayout['parkedTargets'][$id] ?? [];
                 $html .= $this->contentWidget($contentWidgetLayout['definitions'][$id], 'parked', $canEdit, $target['tab'] ?? null, $target['region'] ?? null);
             }

@@ -35,7 +35,7 @@ class TodoWidgetRegistry
             $render = $widget['render'] ?? null;
             $template = $widget['template'] ?? null;
             $data = $widget['data'] ?? null;
-            if (!is_string($id) || !preg_match('/^[a-zA-Z][a-zA-Z0-9_.-]{0,119}$/', $id) || isset($reserved[$id])
+            if (!$this->isWidgetId($id) || isset($reserved[$id])
                 || !is_string($label) || trim($label) === ''
                 || !is_string($region) || !preg_match('/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/', $region)
                 || (!is_callable($render) && (!in_array($template, ['content', 'notice', 'link'], true) || !is_callable($data)))) {
@@ -86,18 +86,19 @@ class TodoWidgetRegistry
     private function resolveLayout(mixed $ticket, ?int $requestedProjectId, bool $includeDisabled, ?TodoProviderDiscovery $discovery = null): array
     {
         $projectId = $requestedProjectId ?? (int) (is_object($ticket) ? ($ticket->projectId ?? 0) : 0);
-        $saved = $projectId > 0 ? $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) : null;
-        $saved ??= $this->readLayout(self::SETTING) ?? [];
+        $saved = $this->effectiveLayout($projectId);
         $tabs = $this->tabs->getTabs($ticket, true, $projectId, $discovery);
         $widgets = $this->collectDefinitions($ticket, $tabs, $discovery);
         $visibleTabs = array_column($this->tabs->visibleTabs($tabs), 'id');
         $tabs = array_column($tabs, 'id');
         $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
-        $parked = array_values(array_intersect(array_filter($savedParked, 'is_string'), array_keys($widgets)));
+        $dormantTargets = $includeDisabled ? $this->dormantParkedTargets($saved, $tabs, $widgets) : [];
+        $parked = array_values(array_intersect(array_filter($savedParked, 'is_string'), [...array_keys($widgets), ...array_keys($dormantTargets)]));
         $parkedTargets = is_array($saved['parkedTargets'] ?? null) ? $saved['parkedTargets'] : [];
         $regions = [];
         foreach ($tabs as $tab) $regions[$tab] = array_fill_keys($this->regionsForTab($tab), []);
         $savedRegions = is_array($saved['regions'] ?? null) ? $saved['regions'] : [];
+        $dormantPlacements = $includeDisabled ? $this->dormantPlacements($savedRegions, $tabs, $widgets) : [];
         $owners = [];
         foreach ($savedRegions as $tab => $tabRegions) {
             if (!is_array($tabRegions)) continue;
@@ -114,7 +115,7 @@ class TodoWidgetRegistry
             }
         }
         foreach ($widgets as $id => $widget) {
-            if (in_array($id, $parked, true)) continue;
+            if (in_array($id, $parked, true) || isset($dormantPlacements[$id])) continue;
             $tab = $owners[$id] ?? $widget['tab'];
             if (!in_array($tab, $tabs, true)) $tab = $widget['tab'];
             if ($widget['placement'] !== 'any' && !isset($regions[$tab][$widget['region']])) {
@@ -127,7 +128,16 @@ class TodoWidgetRegistry
                 $regions[$tab][$region][] = $id;
             }
         }
+        // The editor renders only registered tab panels. Keep unavailable slots in its
+        // canonical layout for persistence, without offering the live fallback as a move.
+        foreach ($dormantPlacements as $id => ['tab' => $tab, 'region' => $region]) {
+            if (!in_array($id, $parked, true)) $regions[$tab][$region][] = $id;
+        }
         foreach ($parked as $id) {
+            if (isset($dormantTargets[$id])) {
+                $parkedTargets[$id] = $dormantTargets[$id];
+                continue;
+            }
             $target = is_array($parkedTargets[$id] ?? null) ? $parkedTargets[$id] : [];
             $tab = is_string($target['tab'] ?? null) && in_array($target['tab'], $tabs, true) ? $target['tab'] : $widgets[$id]['tab'];
             if ($widgets[$id]['placement'] !== 'any' && !isset($regions[$tab][$widgets[$id]['region']])) {
@@ -149,10 +159,20 @@ class TodoWidgetRegistry
         $tabs = $this->tabs->getTabs(null, true, $projectId, $discovery);
         $widgets = $this->collectDefinitions(null, $tabs, $discovery);
         $tabs = array_column($tabs, 'id');
+        $saved = $this->effectiveLayout($projectId);
+        $dormantTargets = $this->dormantParkedTargets($saved, $tabs, $widgets);
         $parked = array_values(array_unique(array_intersect(array_filter($parked, 'is_string'), array_keys($widgets))));
+        $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
+        foreach (array_values($savedParked) as $index => $id) {
+            if (is_string($id) && isset($dormantTargets[$id]) && !isset($widgets[$id])) array_splice($parked, $index, 0, [$id]);
+        }
         $parkedTargets = [];
         foreach ($parked as $id) {
             $target = is_array($requestedParkedTargets[$id] ?? null) ? $requestedParkedTargets[$id] : [];
+            if (isset($dormantTargets[$id]) && !$this->isRegisteredTarget($target, $tabs, $widgets[$id] ?? null)) {
+                $parkedTargets[$id] = $dormantTargets[$id];
+                continue;
+            }
             $tab = is_string($target['tab'] ?? null) && in_array($target['tab'], $tabs, true) ? $target['tab'] : $widgets[$id]['tab'];
             $supportedRegions = $this->regionsForTab($tab);
             if ($widgets[$id]['placement'] !== 'any' && !in_array($widgets[$id]['region'], $supportedRegions, true)) {
@@ -178,6 +198,12 @@ class TodoWidgetRegistry
                 }
             }
         }
+        $savedRegions = is_array($saved['regions'] ?? null) ? $saved['regions'] : [];
+        foreach ($this->dormantPlacements($savedRegions, $tabs, $widgets) as $id => ['tab' => $tab, 'region' => $region]) {
+            if (isset($placed[$id]) || in_array($id, $parked, true)) continue;
+            $normalized[$tab][$region][] = $id;
+            $placed[$id] = true;
+        }
         foreach ($widgets as $id => $widget) {
             if (isset($placed[$id]) || in_array($id, $parked, true)) continue;
             $tab = in_array($widget['tab'], $tabs, true) ? $widget['tab'] : ($tabs[0] ?? 'ticketdetails');
@@ -202,6 +228,68 @@ class TodoWidgetRegistry
         }
         $key = $projectId && $projectId > 0 ? 'projectsettings.'.$projectId.self::PROJECT_SUFFIX : self::SETTING;
         return $this->settings->saveSetting($key, json_encode(['regions' => $normalized, 'parked' => $parked, 'parkedTargets' => $parkedTargets], JSON_THROW_ON_ERROR));
+    }
+
+    private function effectiveLayout(?int $projectId): array
+    {
+        $project = $projectId && $projectId > 0 ? $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) : null;
+        return $project ?? $this->readLayout(self::SETTING) ?? [];
+    }
+
+    private function dormantPlacements(array $regions, array $registeredTabs, array $widgets): array
+    {
+        $placements = [];
+        foreach ($regions as $tab => $tabRegions) {
+            if (!$this->isUnavailableTab($tab, $registeredTabs) || !is_array($tabRegions)) continue;
+            foreach ($tabRegions as $region => $ids) {
+                if (!is_array($ids)) continue;
+                foreach ($ids as $id) {
+                    if ($this->isWidgetId($id) && !isset($placements[$id]) && $this->supportsRegion($tab, $region, $widgets[$id] ?? null)) {
+                        $placements[$id] = ['tab' => $tab, 'region' => $region];
+                    }
+                }
+            }
+        }
+        return $placements;
+    }
+
+    private function dormantParkedTargets(array $saved, array $registeredTabs, array $widgets): array
+    {
+        $targets = [];
+        $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
+        $savedTargets = is_array($saved['parkedTargets'] ?? null) ? $saved['parkedTargets'] : [];
+        foreach ($savedParked as $id) {
+            if (!$this->isWidgetId($id) || !is_array($savedTargets[$id] ?? null)) continue;
+            $tab = $savedTargets[$id]['tab'] ?? null;
+            $region = $savedTargets[$id]['region'] ?? null;
+            if ($this->isUnavailableTab($tab, $registeredTabs) && $this->supportsRegion($tab, $region, $widgets[$id] ?? null)) {
+                $targets[$id] = ['tab' => $tab, 'region' => $region];
+            }
+        }
+        return $targets;
+    }
+
+    private function isWidgetId(mixed $id): bool
+    {
+        return is_string($id) && preg_match('/^[a-zA-Z][a-zA-Z0-9_.-]{0,119}$/', $id) === 1;
+    }
+
+    private function isUnavailableTab(mixed $tab, array $registeredTabs): bool
+    {
+        return is_string($tab) && preg_match('/^[a-zA-Z][a-zA-Z0-9_-]{0,119}$/', $tab) === 1 && !in_array($tab, $registeredTabs, true);
+    }
+
+    private function supportsRegion(string $tab, mixed $region, ?array $widget): bool
+    {
+        return in_array($region, $this->regionsForTab($tab), true)
+            && ($widget === null || $widget['placement'] === 'any' || $widget['region'] === $region);
+    }
+
+    private function isRegisteredTarget(array $target, array $registeredTabs, ?array $widget): bool
+    {
+        $tab = $target['tab'] ?? null;
+        return $widget !== null && is_string($tab) && in_array($tab, $registeredTabs, true)
+            && $this->supportsRegion($tab, $target['region'] ?? null, $widget);
     }
 
     public function reset(?int $projectId = null): void

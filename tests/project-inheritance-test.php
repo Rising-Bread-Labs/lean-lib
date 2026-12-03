@@ -320,6 +320,7 @@ namespace {
     $savedDisabled = '["files","ticketdetails","timesheet","healthy-tab"]';
     $setting->values[$tabOrderKey] = $savedOrder;
     $setting->values[$tabDisabledKey] = $savedDisabled;
+    $setting->values[$widgetKey] = '{"regions":{"missing-tab":{"content":["healthy.widget"]}},"parked":[]}';
     $instancePayload['tabOrder'] = json_decode($savedDisabled, true, 512, JSON_THROW_ON_ERROR);
     $instancePayload['tabEnabled'] = [];
     $instanceController->incomingRequest = new Request($instancePayload);
@@ -328,13 +329,18 @@ namespace {
     $failureHook = TodoTabRegistry::FILTER;
     [$status] = $instanceController->post([]);
     check($status === 503 && $setting->writes === [] && $setting->values === $beforeUnavailableSave, 'Failed discovery cannot authorize an unrelated save while a saved tab is unavailable.');
+    $failureHook = $widgetHook;
+    [$status] = $instanceController->post([]);
+    check($status === 503 && $setting->writes === [] && $setting->values === $beforeUnavailableSave, 'Failed widget discovery cannot rewrite the dormant widget placement.');
 
     $failureHook = null;
     $seenContexts = [];
     [$status, $result] = $instanceController->post([]);
     check($status === 200 && $result === ['saved' => true], 'Complete discovery allows an unrelated save while the saved visible provider tab is unavailable.');
     check($setting->values[$tabOrderKey] === $savedOrder && $setting->values[$tabDisabledKey] === $savedDisabled, 'The unrelated save preserves the unavailable tab preference.');
+    check(json_decode($setting->values[$widgetKey], true)['regions']['missing-tab']['content'] === ['healthy.widget'], 'The unrelated save also preserves the dormant widget owner.');
     check(count($seenContexts[TodoTabRegistry::FILTER]) === 1, 'Recovery validation and writes reuse one tab collection.');
+    check(count($seenContexts[$widgetHook]) === 1, 'Widget validation and dormant placement saves reuse one collection.');
     check(array_column($tabs->getTabs(), 'id') === ['ticketdetails'], 'The live To-do still shows Details without saving it as visible.');
     echo "Project layout inheritance and save consistency passed.\n";
 }
