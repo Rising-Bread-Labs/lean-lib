@@ -38,27 +38,11 @@
         }
     }
 
-    $authors = $selectedPlugin->authors ?? [];
-    if (is_string($authors)) {
-        $authors = json_decode($authors, true) ?: [];
+    $pluginMetadataHtml = '';
+    if ($selectedPlugin !== null) {
+        $metadataRenderer = app(\Leantime\Plugins\LeanLib\Services\PluginMetadataRenderer::class);
+        $pluginMetadataHtml = $metadataRenderer->render($metadataRenderer->fromManagerPlugin($selectedPlugin));
     }
-    if (is_object($authors)) $authors = (array) $authors;
-    if (!is_array($authors)) $authors = [];
-
-    $metadataRenderer = app(\Leantime\Plugins\LeanLib\Services\PluginMetadataRenderer::class);
-    $pluginMetadata = [
-        'pluginFolder' => is_string($selectedPlugin->foldername ?? null) ? $selectedPlugin->foldername : null,
-        'version' => is_string($selectedPlugin->version ?? null) ? $selectedPlugin->version : null,
-        'authors' => $authors,
-        'homepage' => is_string($selectedPlugin->homepage ?? null) ? $selectedPlugin->homepage : null,
-        'license' => $selectedPlugin->license ?? null,
-    ];
-    if (is_string($selectedPlugin->foldername ?? null)) {
-        foreach ($metadataRenderer->fromPluginFolder($selectedPlugin->foldername) as $key => $value) {
-            if ($value !== null && $value !== []) $pluginMetadata[$key] = $value;
-        }
-    }
-    $pluginMetadataHtml = $metadataRenderer->render($pluginMetadata);
 
     $pluginManagerContent = null;
     if ($selectedEntry !== null && $selectedEntry['state'] === 'installed'

@@ -58,61 +58,35 @@ class PluginMetadataSynchronizer
                 continue;
             }
 
-            if (($plugin->format ?? '') === 'phar') {
-                $archivePath = realpath($pluginPath.DIRECTORY_SEPARATOR.$folder.'.phar');
-                if ($archivePath === false || ! str_starts_with($archivePath, $pluginPath.DIRECTORY_SEPARATOR)) {
-                    $skipped++;
-                    continue;
-                }
-                $composerPath = 'phar://'.$archivePath.DIRECTORY_SEPARATOR.'composer.json';
-            } else {
-                $composerPath = realpath($pluginPath.DIRECTORY_SEPARATOR.'composer.json');
-                if ($composerPath === false || ! str_starts_with($composerPath, $pluginPath.DIRECTORY_SEPARATOR)) {
-                    $skipped++;
-                    continue;
-                }
-            }
-
-            $metadata = json_decode((string) @file_get_contents($composerPath), true);
-            if (! is_array($metadata)
-                || ! is_string($metadata['name'] ?? null)
-                || trim($metadata['name']) === ''
-                || ! is_string($metadata['version'] ?? null)
-                || trim($metadata['version']) === '') {
+            $format = ($plugin->format ?? '') === 'phar' ? 'phar' : 'folder';
+            $composerPath = PluginComposerMetadata::path($pluginPath, $folder, $format);
+            if ($composerPath === null) {
                 $skipped++;
                 continue;
             }
 
-            $authors = $metadata['authors'] ?? null;
-            if (! is_array($authors)) {
+            $metadata = json_decode((string) @file_get_contents($composerPath));
+            if (! $metadata instanceof \stdClass
+                || ! is_string($metadata->name ?? null)
+                || trim($metadata->name) === ''
+                || ! is_string($metadata->version ?? null)
+                || trim($metadata->version) === '') {
                 $skipped++;
                 continue;
             }
 
-            $authorsValid = true;
-            foreach ($authors as $author) {
-                if (! is_array($author)
-                    || ! is_string($author['name'] ?? null)
-                    || trim($author['name']) === ''
-                    || ! array_key_exists('email', $author)
-                    || ! is_string($author['email'])
-                    || (trim($author['email']) !== '' && filter_var(trim($author['email']), FILTER_VALIDATE_EMAIL) === false)) {
-                    $authorsValid = false;
-                    break;
-                }
-            }
-            if (! $authorsValid) {
+            if (PluginComposerMetadata::authorErrors($metadata->authors ?? null) !== []) {
                 // Do not invent missing author fields during refresh. Leave the
                 // existing database row untouched until the package metadata is fixed.
                 $skipped++;
                 continue;
             }
             $fields = [
-                'name' => trim($metadata['name']),
-                'description' => is_string($metadata['description'] ?? null) ? $metadata['description'] : '',
-                'version' => trim($metadata['version']),
-                'homepage' => is_string($metadata['homepage'] ?? null) ? $metadata['homepage'] : '',
-                'authors' => json_encode($authors, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                'name' => trim($metadata->name),
+                'description' => is_string($metadata->description ?? null) ? $metadata->description : '',
+                'version' => trim($metadata->version),
+                'homepage' => is_string($metadata->homepage ?? null) ? $metadata->homepage : '',
+                'authors' => json_encode($metadata->authors, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             ];
             $currentAuthors = is_array($plugin->authors ?? null)
                 ? json_encode($plugin->authors, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
