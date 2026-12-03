@@ -50,7 +50,7 @@ async function selected(page, folder) {
     await expect(page.locator(detail).getByRole('heading', { name: names[folder], exact: true })).toBeVisible();
 }
 
-test('authenticated plugin management and settings on Leantime 3.10.0', async ({ page, browser, baseURL }) => {
+test('authenticated plugin management and settings', async ({ page, browser, baseURL }) => {
     if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(baseURL || '') ||
         !/^leanlib-smoke-\d+-\d+$/.test(process.env.LEANLIB_SMOKE_PROJECT || '')) {
         throw new Error('Start the disposable smoke stack with tests/smoke/run.sh.');
@@ -176,6 +176,10 @@ test('authenticated plugin management and settings on Leantime 3.10.0', async ({
         expect(owner.id).toBeTruthy();
         expect(owner.action).toContain(integrations + '#details');
         expect(forms).toEqual(Array(3).fill({ ...owner, relocated: true }));
+        const nativeForm = page.locator('form:has(input[name="saveSettings"])');
+        await expect(nativeForm.locator('#pushRelayContent')).toHaveCount(1);
+        await expect(page.locator('#workspaceRemindersMount')).toHaveCount(1);
+        await expect(nativeForm.locator('#workspaceRemindersMount')).toHaveCount(0);
 
         await page.locator('#companyName').fill('Updated Smoke Company');
         const save = page.waitForResponse((response) =>
@@ -245,16 +249,19 @@ test('authenticated plugin management and settings on Leantime 3.10.0', async ({
             'INSERT INTO zp_role_permissions (roleId, permissionId) SELECT r.id, p.id ' +
             "FROM zp_roles r CROSS JOIN zp_permissions p WHERE r.name = 'readonly' AND p.permissionKey = 'plugins.manage'",
         );
-        leantime('cache:clear', 'installation');
+        leantime('permissions:sync', '--domain=' + local);
 
         const delegated = await browser.newContext({ baseURL });
         await delegated.route('**/*', localRequestsOnly);
         try {
             const delegatedPage = await delegated.newPage();
             await login(delegatedPage, readonly);
-            await delegatedPage.goto(self);
+            const response = await delegatedPage.goto(self);
+            expect(response.status()).toBe(200);
+            const remove = delegatedPage.locator(detail).getByRole('button', { name: 'Remove registration', exact: true });
+            await expect(remove).toBeVisible();
             delegatedPage.once('dialog', (dialog) => dialog.accept());
-            await delegatedPage.locator(detail).getByRole('button', { name: 'Remove registration', exact: true }).click();
+            await remove.click();
             await expect(delegatedPage).toHaveURL('/dashboard/home');
             expect(query("SELECT COUNT(*) FROM zp_plugins WHERE foldername = 'LeanLib'")).toBe('0');
         } finally {
