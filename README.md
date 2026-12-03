@@ -1,28 +1,31 @@
 # lean-lib
 
-LeanLib adds a plugin manager, layout editors, and shared UI hooks to Leantime. It is in alpha and is tested with Leantime 3.10.0.
+LeanLib adds a plugin manager, layout editors, and shared UI hooks to Leantime.
 
 ## Install
 
 1. Copy the complete plugin, including `dist/`, to `app/Plugins/LeanLib/` in your Leantime installation.
 2. Install and enable **lean-lib** in Leantime's **My Apps**.
-3. Open **Company Settings → Integrations** to manage plugins or open LeanLib settings.
+3. Open **Company Settings → Integrations**. Select **lean-lib**, then choose **Open settings**.
 
-While LeanLib is enabled, the native My Apps and Marketplace routes redirect to its manager. **Refresh metadata** updates plugin descriptions and other display fields from the installed manifests. Removing a registration leaves the plugin files on disk.
+## Manage plugins
 
-## GUI customizations and insertions
+While LeanLib is enabled, native My Apps and Marketplace routes redirect users with plugin management permission to its manager. If Company Settings access or the embedded manager is unavailable, open `/LeanLib/integrations` directly. The Integrations tab links to that page when its manager is moved or parked.
 
-The **GUI customization** editor provides tab-aware previews and layout controls. In the To-do modal, administrators can switch among tabs, arrange supported detail fields and sidebar groups, and move generic provider widgets between compatible tabs and regions. Company Settings exposes its native Details, API Keys, and Integrations tabs; generic widgets can move between tabs and regions, while region-bound widgets stay constrained. Both editors use shared parked pools and preserve a widget's destination when it is restored. Company Settings layouts have an explicit save action.
+**Refresh metadata** updates stored display fields from installed manifests. Leantime handles registration removal and may run the plugin's uninstall handler. The registration operation itself leaves the package files in place.
 
-If the Integrations manager is moved or parked, the Integrations tab links administrators to `/LeanLib/integrations`. The standalone manager keeps plugin selection and lifecycle actions on that page. Native manager links also redirect there when the embedded manager is unavailable or a user with plugin management permission lacks Company Settings access.
+## Customize layouts
 
-Projects inherit the instance layout. In **Project Settings → Integrations**, enable **Override instance To-do layout for this project** to customize one project's To-do modal. Disable the override or choose **Use instance defaults** to restore inheritance. Sidebar headers and icons are instance-wide; project overrides can move and group available sidebar items.
+**GUI customization** lets administrators arrange To-do tabs, fields, sidebar groups, and provider widgets, and set layouts for the native Company Settings tabs. Park items to hide them and restore them to a compatible location. Company Settings layouts have their own save action.
+
+Projects inherit the instance layout. In **Project Settings → Integrations**, enable **Override instance To-do layout for this project** to customize it. Uncheck the override to restore inheritance. Projects can move and group sidebar items. Sidebar headers and icons are instance-wide.
 
 ## Development
 
 - [Provider APIs and examples](PLUGIN_DEVELOPMENT.md)
 - [Contributing](CONTRIBUTING.md)
 - [Architecture](ARCHITECTURE.md)
+- [Tests](tests/README.md)
 
 ## License
 
