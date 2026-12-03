@@ -30,6 +30,7 @@ services:
       LEAN_DB_PASSWORD: disposable-db-password
       LEAN_SESSION_PASSWORD: disposable-smoke-session-secret!!
       LEAN_ALLOW_TELEMETRY: 'false'
+      LEAN_DEBUG: 'false'
       LEAN_LOG_CHANNELS: stderr
     healthcheck:
       test: [CMD, curl, -fsS, http://localhost:8080/]

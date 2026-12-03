@@ -177,6 +177,11 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
         expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('0.0.1');
         expect(enabledPluginVersion('SmokeAbsent', local)).toBe('0.0.1');
 
+        // Verify this host is actually serving cached inventory before testing eviction.
+        query("UPDATE zp_plugins SET version = '0.0.2'" + fixture);
+        expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('0.0.2');
+        expect(enabledPluginVersion('SmokeAbsent', local)).toBe('0.0.1');
+
         await page.locator(manager).getByRole('button', { name: 'Refresh metadata' }).click();
         await expect(page.locator('[data-plugin-metadata-status]')).toContainText('Refreshed metadata for 1 plugin(s)');
         expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('1.0.0');
