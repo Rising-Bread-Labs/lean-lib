@@ -71,14 +71,12 @@ class TodoWidgetRegistry
     public function layout(mixed $ticket = null, ?int $requestedProjectId = null): array
     {
         $projectId = $requestedProjectId ?? (int) (is_object($ticket) ? ($ticket->projectId ?? 0) : 0);
-        $key = $projectId > 0 ? 'projectsettings.'.$projectId.self::PROJECT_SUFFIX : self::SETTING;
-        $raw = $this->settings->getSetting($key, null);
-        if (!is_string($raw) && $projectId > 0) $raw = $this->settings->getSetting(self::SETTING, '{}');
-        $saved = is_string($raw) ? json_decode($raw, true) : null;
-        $saved = is_array($saved) ? $saved : [];
+        $saved = $projectId > 0 ? $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) : null;
+        $saved ??= $this->readLayout(self::SETTING) ?? [];
         $tabs = array_column($this->tabs->getTabs($ticket, false, $projectId), 'id');
         $widgets = $this->definitions($ticket, $projectId);
-        $parked = array_values(array_intersect(array_filter($saved['parked'] ?? [], 'is_string'), array_keys($widgets)));
+        $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
+        $parked = array_values(array_intersect(array_filter($savedParked, 'is_string'), array_keys($widgets)));
         $parkedTargets = is_array($saved['parkedTargets'] ?? null) ? $saved['parkedTargets'] : [];
         $regions = [];
         foreach ($tabs as $tab) $regions[$tab] = array_fill_keys($this->regionsForTab($tab), []);
@@ -191,9 +189,14 @@ class TodoWidgetRegistry
 
     public function hasProjectLayout(int $projectId): bool
     {
-        if ($projectId < 1) return false;
-        $value = $this->settings->getSetting('projectsettings.'.$projectId.self::PROJECT_SUFFIX, null);
-        return is_string($value) && $value !== '' && is_array(json_decode($value, true));
+        return $projectId > 0 && $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) !== null;
+    }
+
+    private function readLayout(string $key): ?array
+    {
+        $value = $this->settings->getSetting($key, null);
+        $decoded = is_string($value) ? json_decode($value, true) : null;
+        return is_array($decoded) ? $decoded : null;
     }
 
     public function renderWidgets(array $params): void

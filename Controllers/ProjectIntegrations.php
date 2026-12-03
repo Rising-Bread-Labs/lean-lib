@@ -10,6 +10,9 @@ use Leantime\Core\Exceptions\ValidationException;
 use Leantime\Domain\Projects\Permissions\ProjectsPermissions;
 use Leantime\Plugins\LeanLib\Services\ProjectIntegrationRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
+use Leantime\Plugins\LeanLib\Services\TodoSectionRegistry;
+use Leantime\Plugins\LeanLib\Services\TodoTabRegistry;
+use Leantime\Plugins\LeanLib\Services\TodoWidgetRegistry;
 use Throwable;
 
 class ProjectIntegrations
@@ -81,6 +84,9 @@ class ProjectIntegrations
     public function saveTodoLayout(Request $request, int $projectId)
     {
         $this->permissions->authorize(ProjectsPermissions::EDIT, $projectId);
+        if ($projectId < 1) {
+            return response()->json(['error' => 'A valid project is required.'], 422);
+        }
         try {
             $input = ValidationException::validate($request->only(['tabs', 'fields', 'widgets', 'reset']), [
                 'tabs' => ['required', 'array'],
@@ -120,27 +126,26 @@ class ProjectIntegrations
             ], 422);
         }
 
-        if (! filter_var($input['reset'] ?? false, FILTER_VALIDATE_BOOLEAN) && $input['tabs']['visible'] === []) {
-            return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
-        }
-
-        $tabs = app(\Leantime\Plugins\LeanLib\Services\TodoTabRegistry::class);
-        $sections = app(\Leantime\Plugins\LeanLib\Services\TodoSectionRegistry::class);
-        $fields = app(TodoFieldRegistry::class);
-        $contentWidgets = app(\Leantime\Plugins\LeanLib\Services\TodoWidgetRegistry::class);
+        $tabs = app(TodoTabRegistry::class);
         if (filter_var($input['reset'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
             $tabs->resetProjectLayout($projectId);
-            $sections->resetProjectLayout($projectId);
-            $fields->resetProjectLayout($projectId);
-            $contentWidgets->reset($projectId);
+            app(TodoSectionRegistry::class)->resetProjectLayout($projectId);
+            app(TodoFieldRegistry::class)->resetProjectLayout($projectId);
+            app(TodoWidgetRegistry::class)->reset($projectId);
             return response()->json(['saved' => true, 'reset' => true]);
         }
 
-        $tabsSaved = $tabs->setProjectLayout($projectId, $input['tabs']['order'], $input['tabs']['visible']);
-        $fieldsSaved = $fields->saveLayout($input['fields'], $projectId);
-        $widgets = $input['widgets'] ?? [];
-        $widgetsSaved = $contentWidgets->saveLayout($widgets['regions'] ?? [], $widgets['parked'] ?? [], $projectId, $widgets['parkedTargets'] ?? []);
-        if (! $tabsSaved || ! $fieldsSaved || ! $widgetsSaved) {
+        $tabsSaved = $tabs->saveProjectLayout($projectId, $input['tabs']['order'], $input['tabs']['visible']);
+        if ($tabsSaved === null) {
+            return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
+        }
+
+        $widgets = $input['widgets'] ?? null;
+        if (! $tabsSaved
+            || ! app(TodoFieldRegistry::class)->saveLayout($input['fields'], $projectId)
+            || ($widgets !== null && ! app(TodoWidgetRegistry::class)->saveLayout(
+                $widgets['regions'] ?? [], $widgets['parked'] ?? [], $projectId, $widgets['parkedTargets'] ?? []
+            ))) {
             return response()->json(['error' => 'The project To-do layout could not be saved.'], 500);
         }
         return response()->json(['saved' => true]);
