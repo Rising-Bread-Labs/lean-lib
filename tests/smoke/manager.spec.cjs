@@ -276,6 +276,40 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
         }
     });
 
+    await test.step('recover through the native CLI when LeanLib registration throws', async () => {
+        const enabled = "SELECT enabled FROM zp_plugins WHERE foldername = 'LeanLib'";
+        expect(query(enabled)).toBe('1');
+
+        // The staged plugin file may be owned by root. The CLI itself runs as the host user.
+        const registration = '/var/www/html/app/Plugins/LeanLib/register.php';
+        const backup = registration + '.smoke-backup';
+        const startupFailure = 'Disposable LeanLib registration failure';
+        try {
+            compose('exec', '-T', '--user', 'root', 'web', 'sh', '-ec', String.raw`
+                test ! -e "$2"
+                mv "$1" "$2"
+                umask 022
+                printf '%s\n' "$3" > "$1"
+            `, 'sh', registration, backup, `<?php throw new RuntimeException('${startupFailure}');`);
+
+            const output = compose('exec', '-T', 'web', 'sh', '-ec', 'php bin/leantime "$@" 2>&1', 'sh',
+                'plugin:disable', names.LeanLib, '--domain=' + local, '--no-interaction');
+            expect(output).toContain('Could not load plugin LeanLib: ' + startupFailure);
+            expect(query(enabled)).toBe('0');
+
+            const native = await page.goto('/plugins/myapps');
+            expect(native.status()).toBe(200);
+            await expect(page.getByRole('heading', { name: 'My Apps', exact: true })).toBeVisible();
+        } finally {
+            compose('exec', '-T', '--user', 'root', 'web', 'sh', '-ec', 'if [ -f "$2" ]; then mv "$2" "$1"; fi',
+                'sh', registration, backup);
+        }
+
+        leantime('plugin:enable', names.LeanLib, '--domain=' + local);
+        await page.goto(selection('LeanLib'));
+        await selected(page, 'LeanLib');
+    });
+
     await test.step('return to native pages after disabling or removing LeanLib', async () => {
         const self = '/LeanLib/integrations?libraryPlugin=LeanLib';
         await page.goto(self);
