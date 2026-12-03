@@ -32,6 +32,8 @@ services:
       LEAN_ALLOW_TELEMETRY: 'false'
       LEAN_DEBUG: 'false'
       LEAN_LOG_CHANNELS: stderr
+    volumes:
+      - ./fixtures/host-cache.ini:/usr/local/etc/php/conf.d/zz-leanlib-smoke.ini:ro
     healthcheck:
       test: [CMD, curl, -fsS, http://localhost:8080/]
       interval: 2s
