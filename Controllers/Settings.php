@@ -436,13 +436,15 @@ class Settings extends Controller
             $this->tpl->setNotification('Leantime could not complete this plugin action. Check the application log.', 'error');
         }
 
-        return $this->managerRedirect($folder, $successfulAction);
+        $nativeReturn = PluginManagerLocation::nativeAfterSelfAction($folder, $successfulAction);
+
+        return $nativeReturn === null ? $this->managerRedirect($folder) : Frontcontroller::redirect($nativeReturn);
     }
 
-    private function managerRedirect(string $folder, ?string $successfulAction = null): mixed
+    private function managerRedirect(string $folder): mixed
     {
         $standalone = request()->query('returnTo') === 'standalone';
 
-        return Frontcontroller::redirect(PluginManagerLocation::afterAction($standalone, $folder, $successfulAction));
+        return Frontcontroller::redirect(PluginManagerLocation::page($standalone, $folder));
     }
 }

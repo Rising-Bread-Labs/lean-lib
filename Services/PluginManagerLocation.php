@@ -21,16 +21,16 @@ final class PluginManagerLocation
         return rtrim(BASE_URL, '/').$path.$query.($standalone ? '' : '#integrations');
     }
 
-    public static function afterAction(bool $standalone, string $folder, ?string $successfulAction): string
+    public static function nativeAfterSelfAction(string $folder, ?string $successfulAction): ?string
     {
         // A successful self-disable or self-remove unloads both Library manager views.
-        if (strcasecmp($folder, 'LeanLib') === 0 && in_array($successfulAction, ['disable', 'remove'], true)) {
-            // Match My Apps' global role gate, which is stricter than plugins.manage.
-            $path = Auth::userHasRole([Roles::$owner, Roles::$admin], true) ? '/plugins/myapps' : '/dashboard/home';
-
-            return rtrim(BASE_URL, '/').$path;
+        if (strcasecmp($folder, 'LeanLib') !== 0 || !in_array($successfulAction, ['disable', 'remove'], true)) {
+            return null;
         }
 
-        return self::page($standalone, $folder);
+        // Match My Apps' global role gate, which is stricter than plugins.manage.
+        $path = Auth::userHasRole([Roles::$owner, Roles::$admin], true) ? '/plugins/myapps' : '/dashboard/home';
+
+        return rtrim(BASE_URL, '/').$path;
     }
 }

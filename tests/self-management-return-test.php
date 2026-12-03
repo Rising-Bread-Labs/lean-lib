@@ -33,20 +33,19 @@ namespace {
     define('BASE_URL', 'https://leantime.example.test/workspace/');
 
     $cases = [
-        'an owner disabling LeanLib in standalone goes to My Apps' => ['owner', true, 'LeanLib', 'disable', 'plugins/myapps'],
-        'an admin removing LeanLib in Company Settings goes to My Apps' => ['admin', false, 'LeanLib', 'remove', 'plugins/myapps'],
-        'a delegated manager without the host role goes to the dashboard' => ['readonly', true, 'LeanLib', 'remove', 'dashboard/home'],
-        'a failed self action stays in standalone' => ['owner', true, 'LeanLib', null, 'LeanLib/integrations?libraryPlugin=LeanLib'],
-        'a failed self action stays in Company Settings' => ['owner', false, 'LeanLib', null, 'setting/editCompanySettings?libraryPlugin=LeanLib#integrations'],
-        'enabling LeanLib keeps the selection' => ['owner', true, 'LeanLib', 'enable', 'LeanLib/integrations?libraryPlugin=LeanLib'],
-        'disabling another plugin keeps the selection' => ['owner', true, 'SmokeAbsent', 'disable', 'LeanLib/integrations?libraryPlugin=SmokeAbsent'],
-        'removing a legacy registration does not retire LeanLib' => ['owner', false, 'LeantimeLib', 'remove', 'setting/editCompanySettings?libraryPlugin=LeantimeLib#integrations'],
+        'an owner disabling LeanLib goes to My Apps' => ['owner', 'LeanLib', 'disable', BASE_URL.'plugins/myapps'],
+        'an admin removing LeanLib goes to My Apps' => ['admin', 'LeanLib', 'remove', BASE_URL.'plugins/myapps'],
+        'a delegated manager without the host role goes to the dashboard' => ['readonly', 'LeanLib', 'remove', BASE_URL.'dashboard/home'],
+        'a failed self action retains the manager return' => ['owner', 'LeanLib', null, null],
+        'enabling LeanLib retains the manager return' => ['owner', 'LeanLib', 'enable', null],
+        'disabling another plugin retains the manager return' => ['owner', 'SmokeAbsent', 'disable', null],
+        'removing a legacy registration does not retire LeanLib' => ['owner', 'LeantimeLib', 'remove', null],
     ];
 
-    foreach ($cases as $description => [$role, $standalone, $folder, $successfulAction, $expected]) {
+    foreach ($cases as $description => [$role, $folder, $successfulAction, $expected]) {
         Auth::$role = $role;
-        $actual = PluginManagerLocation::afterAction($standalone, $folder, $successfulAction);
-        if ($actual !== BASE_URL.$expected) {
+        $actual = PluginManagerLocation::nativeAfterSelfAction($folder, $successfulAction);
+        if ($actual !== $expected) {
             throw new RuntimeException($description.'. Got '.$actual);
         }
     }
