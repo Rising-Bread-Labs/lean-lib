@@ -1,0 +1,4 @@
+services:
+  web:
+    volumes:
+      - ${LEANLIB_SMOKE_OUTPUT:?Run tests/smoke/upgrade/run.sh}/installed:/var/www/html/app/Plugins:ro

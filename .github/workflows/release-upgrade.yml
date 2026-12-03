@@ -1,0 +1,35 @@
+name: Release upgrade rehearsal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release-upgrade.yml
+      - composer.json
+      - dist/mix-manifest.json
+      - tests/smoke/run.sh
+      - tests/smoke/upgrade/**
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    name: Leantime folder upgrade rehearsal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tests/smoke
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/smoke/package-lock.json
+      - run: npm ci
+      - run: ./install-ci-browser.sh
+      - run: ./upgrade/run.sh
