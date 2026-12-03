@@ -6,8 +6,6 @@ namespace {
     use Leantime\Plugins\LeanLib\Services\PluginManagerRegistry;
 
     require __DIR__.'/fixtures/provider-hook-runtime.php';
-    require __DIR__.'/../Services/ProviderContributionCollector.php';
-    require __DIR__.'/../Services/PluginManagerRegistry.php';
 
     function expectSame(mixed $expected, mixed $actual, string $label): void
     {

@@ -7,9 +7,6 @@ use Leantime\Plugins\LeanLib\Services\CompanySettingsEditor;
 use Leantime\Plugins\LeanLib\Services\GuiSurfaceRegistry;
 
 require __DIR__.'/fixtures/provider-hook-runtime.php';
-require __DIR__.'/../Services/ProviderContributionCollector.php';
-require __DIR__.'/../Services/CompanySettingsEditor.php';
-require __DIR__.'/../Services/GuiSurfaceRegistry.php';
 
 function app(string $class): object
 {

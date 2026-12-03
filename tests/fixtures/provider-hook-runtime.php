@@ -46,6 +46,14 @@ namespace Leantime\Core\Events {
 }
 
 namespace {
+    spl_autoload_register(static function (string $class): void {
+        $prefix = 'Leantime\\Plugins\\LeanLib\\';
+        if (!str_starts_with($class, $prefix)) return;
+
+        $file = __DIR__.'/../../'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php';
+        if (is_file($file)) require $file;
+    });
+
     function registerFilter(string $hook, int $priority, callable $listener): void
     {
         \Leantime\Core\Events\EventDispatcher::$registry[$hook][] = ['listener' => $listener, 'priority' => $priority];
