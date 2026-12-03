@@ -35,6 +35,24 @@ function query(sql) {
     );
 }
 
+function enabledPluginVersion(folder, origin) {
+    // Read through the host inventory service in a fresh process, in the browser's instance.
+    return compose('exec', '-T', '--env', 'LEAN_APP_URL=' + origin, 'web', 'php', '-r', String.raw`
+        define('LEAN_CLI', true);
+        require 'vendor/autoload.php';
+        $app = require 'bootstrap/app.php';
+        $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $plugins = $app->make(\Leantime\Domain\Plugins\Services\Plugins::class);
+        foreach ($plugins->getEnabledPlugins() as $plugin) {
+            if ($plugin->foldername === $argv[1]) {
+                echo $plugin->version;
+                exit(0);
+            }
+        }
+        throw new \RuntimeException('Plugin missing from the enabled inventory: '.$argv[1]);
+    `, '--', folder);
+}
+
 async function login(page, email = admin) {
     await page.goto('/auth/login');
     await page.locator('#username').fill(email);
@@ -149,15 +167,35 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
         await expect(page.locator(detail + ' .lt-library-manager__state')).toHaveText('Disabled');
 
         const fixture = " WHERE foldername = 'SmokeAbsent'";
+        query("UPDATE zp_plugins SET version = '0.0.1'" + fixture);
+        await page.locator(detail).getByRole('button', { name: 'Enable', exact: true }).click();
+        await expect(page.locator(detail + ' .lt-library-manager__state')).toHaveText('Enabled');
+
         const lifecycle = 'SELECT id, enabled, installdate, license, format FROM zp_plugins' + fixture;
         const lifecycleBefore = query(lifecycle);
         expect(lifecycleBefore).not.toBe('');
-        query("UPDATE zp_plugins SET version = '0.0.1'" + fixture);
         expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('0.0.1');
+        expect(enabledPluginVersion('SmokeAbsent', local)).toBe('0.0.1');
+
+        // Verify this host is actually serving cached inventory before testing eviction.
+        query("UPDATE zp_plugins SET version = '0.0.2'" + fixture);
+        expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('0.0.2');
+        expect(enabledPluginVersion('SmokeAbsent', local)).toBe('0.0.1');
+
+        await test.step('reject metadata refresh without a CSRF token', async () => {
+            const status = await page.evaluate(async () => {
+                const response = await fetch('/LeanLib/plugins/check-for-updates', { method: 'POST', credentials: 'same-origin' });
+                return response.status;
+            });
+            expect(status).toBe(419);
+            expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('0.0.2');
+            expect(query(lifecycle)).toBe(lifecycleBefore);
+        });
 
         await page.locator(manager).getByRole('button', { name: 'Refresh metadata' }).click();
         await expect(page.locator('[data-plugin-metadata-status]')).toContainText('Refreshed metadata for 1 plugin(s)');
         expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('1.0.0');
+        expect(enabledPluginVersion('SmokeAbsent', local)).toBe('1.0.0');
         expect(query(lifecycle)).toBe(lifecycleBefore);
     });
 
