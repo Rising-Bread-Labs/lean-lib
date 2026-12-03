@@ -1,6 +1,6 @@
 # lean-lib
 
-LeanLib adds a plugin manager, layout editors, and shared UI hooks to Leantime. The authenticated browser smoke suite runs on Leantime 3.17.0.
+LeanLib adds a plugin manager, layout editors, and shared UI hooks to Leantime. The supported host is the latest stable Leantime release. The authenticated browser suite uses the exact image [pinned in the smoke fixture](tests/smoke/compose.yaml).
 
 ## Install
 
