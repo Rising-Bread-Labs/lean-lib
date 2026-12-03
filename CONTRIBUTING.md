@@ -8,7 +8,7 @@ For a documentation-only pull request, check the links, commands, and examples y
 
 ## Code
 
-1. Branch from the default branch. For work that needs an unmerged change, name its pull request and base your branch on that change.
+1. Branch from the default branch. When your change needs an unmerged pull request, name that dependency and base your branch on it. Use [stacked pull requests](https://docs.github.com/en/pull-requests/how-tos/create-pull-requests/creating-stacked-pull-requests) for changes that need to land in order.
 2. Keep each pull request focused on one behavior or tightly related set of changes. When a change depends on Leantime behavior, check the corresponding upstream release and cite the template, service, or hook in the pull request.
 3. Preserve supported routes, hook names, API versions, payloads, widget IDs, and saved layouts. Propose a migration before changing a public contract.
 4. If you edit CSS or JavaScript in `Assets/`, update the shipped counterpart in `dist/`. Update the asset manifest when adding, removing, or renaming an asset.
