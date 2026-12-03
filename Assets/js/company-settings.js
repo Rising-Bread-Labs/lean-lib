@@ -26,36 +26,40 @@
         const detailsPanel = panels.get('details');
         const detailsForm = detailsPanel && detailsPanel.querySelector('form input[name="saveSettings"]')?.closest('form');
         const detailWidgets = [];
-        const sectionIds = [
-            'company.details.profile',
-            'company.details.defaults',
-            'company.details.notifications',
-            'company.details.notificationRelevance'
-        ];
+        const sectionControls = {
+            'company.details.profile': '#companyName',
+            'company.details.defaults': 'select[name="messageFrequency"]',
+            'company.details.notifications': 'input[name="defaultNotificationEventTypes[]"]',
+            'company.details.notificationRelevance': 'select[name="defaultNotificationRelevance"]',
+        };
         if (detailsForm && stash) {
             if (!detailsForm.id) detailsForm.id = 'leantimelib-company-settings-form';
             const nativeControls = new Set(detailsForm.elements);
-            const headings = Array.from(detailsForm.querySelectorAll(':scope > h4.widgettitle'));
+            const headings = Array.from(detailsForm.querySelectorAll(':scope > h4.widgettitle, :scope > .lt-section-hd'));
+            const saveButton = detailsForm.querySelector('#saveBtn');
             headings.forEach((heading, index) => {
-                const id = sectionIds[index];
-                if (!id || root.querySelector('[data-company-live-widget="' + CSS.escape(id) + '"]')) return;
+                const boundary = headings[index + 1] || saveButton;
+                const nodes = [heading];
+                for (let node = heading.nextSibling; node && node !== boundary && node !== saveButton; node = node.nextSibling) {
+                    nodes.push(node);
+                }
+                const matches = Object.keys(sectionControls).filter((id) => {
+                    const selector = sectionControls[id];
+                    return nodes.some((node) => node.nodeType === Node.ELEMENT_NODE
+                        && (node.matches(selector) || node.querySelector(selector)));
+                });
+                if (matches.length !== 1) return;
+                const [id] = matches;
+                if (root.querySelector('[data-company-live-widget="' + CSS.escape(id) + '"]')) return;
                 const widget = document.createElement('section');
                 widget.dataset.companyLiveWidget = id;
-                let node = heading;
-                const nextHeading = headings[index + 1] || null;
-                const saveButton = detailsForm.querySelector('#saveBtn');
-                while (node && node !== nextHeading && node !== saveButton) {
-                    const next = node.nextSibling;
-                    widget.appendChild(node);
-                    node = next;
-                }
+                widget.append(...nodes);
                 widget.querySelectorAll('input, select, textarea, button, fieldset, object, output').forEach((control) => {
                     if (nativeControls.has(control)) control.setAttribute('form', detailsForm.id);
                 });
                 stash.appendChild(widget);
                 detailWidgets.push(widget);
             });
-            const saveButton = detailsForm.querySelector('#saveBtn');
             if (saveButton && !root.querySelector('[data-company-live-widget="company.details.save"]')) {
                 const widget = document.createElement('div');
                 widget.dataset.companyLiveWidget = 'company.details.save';
