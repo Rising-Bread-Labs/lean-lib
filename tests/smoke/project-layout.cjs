@@ -6,6 +6,10 @@ const parked = '[data-todo-generic-region="parked"] > ' + widget;
 const active = '[data-todo-generic-region="ticketdetails:content"] > ' + widget;
 const toggle = '[data-project-layout-toggle]';
 
+function todoTab(layout, zone, id) {
+    return layout.locator(`[data-library-zone="${zone}"] > [data-widget-kind="tabs"][data-widget-id="${id}"]`);
+}
+
 function seedProjects(query) {
     query(`
         INSERT INTO zp_projects (name, clientId, state, hourBudget, dollarBudget, menuType, psettings, type)
@@ -91,6 +95,36 @@ async function verifyProjectLayout(page, query) {
         await expect(inherited.locator(toggle)).not.toBeChecked();
         await expect(inherited.locator(active)).toHaveCount(1);
     }
+
+    await page.goto('/LeanLib/settings');
+    const instanceTabs = instance.locator('[data-library-zone="tabs"] > [data-widget-kind="tabs"]');
+    const before = await instanceTabs.evaluateAll((tabs) => tabs.map((tab) => tab.dataset.widgetId));
+    await saveViaUi(page, '/LeanLib/settings', todoTab(instance, 'tabs', 'files').locator('[data-widget-park]'));
+    await page.reload();
+    const restoreFiles = todoTab(instance, 'parked', 'files').locator('[data-widget-add]');
+    await expect(restoreFiles).toBeVisible();
+    await saveViaUi(page, '/LeanLib/settings', restoreFiles);
+    await page.reload();
+    expect(await instanceTabs.evaluateAll((tabs) => tabs.map((tab) => tab.dataset.widgetId)))
+        .toEqual([...before.filter((id) => id !== 'files'), 'files']);
+
+    await openProjectLayout(page, projectA);
+    await first.locator(toggle).press('Space');
+    await todoTab(first, 'tabs', 'timesheet').locator('[data-widget-park]').press('Enter');
+    const saveProject = first.locator('[data-project-layout-save]');
+    await saveViaUi(page, projectSavePath, saveProject);
+    await openProjectLayout(page, projectA);
+    const restoreTimesheet = todoTab(first, 'parked', 'timesheet').locator('[data-widget-add]');
+    await expect(restoreTimesheet).toBeVisible();
+    await openProjectLayout(page, projectB);
+    await expect(second.locator(toggle)).not.toBeChecked();
+    await expect(todoTab(second, 'tabs', 'timesheet')).toHaveCount(1);
+    await openProjectLayout(page, projectA);
+    await restoreTimesheet.press('Enter');
+    await saveViaUi(page, projectSavePath, saveProject);
+    await openProjectLayout(page, projectA);
+    await expect(todoTab(first, 'tabs', 'timesheet')).toHaveCount(1);
+    await expect(restoreTimesheet).toHaveCount(0);
 }
 
 module.exports = { verifyProjectLayout };

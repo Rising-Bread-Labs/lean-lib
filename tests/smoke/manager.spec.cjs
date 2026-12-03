@@ -191,7 +191,7 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
         await expect(page.locator('#companyName')).toHaveValue('Updated Smoke Company');
     });
 
-    await test.step('park and restore a provider widget while checking two project overrides', async () => {
+    await test.step('park and restore To-do widgets and tabs across instance and project layouts', async () => {
         leantime('plugin:install', names.SmokeRenderFailure);
         leantime('plugin:enable', names.SmokeRenderFailure);
         await verifyProjectLayout(page, query);
