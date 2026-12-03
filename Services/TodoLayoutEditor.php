@@ -82,7 +82,7 @@ class TodoLayoutEditor
         }
         $html .= '</div>';
         if ($global || $canEdit) {
-            $html .= '<aside class="lt-library-ticket__parked"><header><strong>Parked widgets</strong><small>Available across all tabs</small></header><ol class="lt-library-zone" data-library-zone="parked">';
+            $html .= '<aside class="lt-library-ticket__parked"><header><strong>Parked widgets</strong><small>Available across all tabs</small></header><ol class="lt-library-zone" data-library-zone="parked" data-todo-generic-region="parked">';
             foreach ($layout['hidden'] as $id) {
                 if (isset($sectionMap[$id])) $html .= $this->sidebarSectionWidget($sectionMap[$id], [], 'parked', $global, $canEdit);
                 else $html .= $this->fieldWidget($id, 'parked', $global, $canEdit, null, 'ticketdetails');
