@@ -227,8 +227,16 @@ class TodoSectionRegistry
     public function resetProjectLayout(int $projectId): void
     {
         if ($projectId < 1) return;
-        $this->settings->deleteSetting('projectsettings.'.$projectId.self::PROJECT_OVERRIDES_SUFFIX);
-        $this->settings->deleteSetting('projectsettings.'.$projectId.self::PROJECT_ORDER_SUFFIX);
+        foreach (self::projectLayoutKeys($projectId) as $key) $this->settings->deleteSetting($key);
+    }
+
+    /** @return list<string> */
+    public static function projectLayoutKeys(int $projectId): array
+    {
+        return [
+            self::PROJECT_OVERRIDES_PREFIX.$projectId.self::PROJECT_OVERRIDES_SUFFIX,
+            self::PROJECT_OVERRIDES_PREFIX.$projectId.self::PROJECT_ORDER_SUFFIX,
+        ];
     }
 
     public function resetProjectVisibility(int $projectId): void

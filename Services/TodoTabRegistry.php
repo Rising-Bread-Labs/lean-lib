@@ -85,7 +85,13 @@ class TodoTabRegistry
         return $this->resolveTabs($collection['entries'], $ticket, $includeDisabled, $projectId);
     }
 
-    private function resolveTabs(array $tabs, mixed $ticket, bool $includeDisabled, ?int $projectId): array
+    /** Resolve the editor's tabs before the project layout is written. */
+    public function getProspectiveProjectTabs(int $projectId, array $layout, TodoProviderDiscovery $discovery): array
+    {
+        return $this->resolveTabs($discovery->tabs()['entries'], null, true, $projectId, $layout);
+    }
+
+    private function resolveTabs(array $tabs, mixed $ticket, bool $includeDisabled, ?int $projectId, ?array $projectLayout = null): array
     {
         $projectId ??= (int) (is_object($ticket) ? ($ticket->projectId ?? 0) : 0);
 
@@ -124,7 +130,7 @@ class TodoTabRegistry
             ['id' => 'timesheet', 'label' => __('tabs.time_tracking'), 'icon' => 'fa fa-clock', 'order' => 20, 'render' => static fn () => '', 'builtin' => true],
         ], $normalized);
 
-        $projectLayout = $projectId > 0 ? $this->readProjectLayout($projectId) : [];
+        $projectLayout ??= $projectId > 0 ? $this->readProjectLayout($projectId) : [];
         $savedRanks = array_flip(is_array($projectLayout['order'] ?? null) ? $projectLayout['order'] : $this->readSavedOrder());
         usort($normalized, static function (array $left, array $right) use ($savedRanks): int {
             $leftHasSavedRank = isset($savedRanks[$left['id']]);
@@ -214,6 +220,20 @@ class TodoTabRegistry
     /** Returns null for invalid input and false when discovery or storage fails. */
     public function saveProjectLayout(int $projectId, array $requestedOrder, array $visibleIds, ?TodoProviderDiscovery $discovery = null): ?bool
     {
+        $layout = $this->planProjectLayout($projectId, $requestedOrder, $visibleIds, $discovery);
+        if (! is_array($layout)) return $layout;
+
+        $key = self::projectLayoutKeys($projectId)['layout'];
+        if ($layout === []) {
+            $this->settings->deleteSetting($key);
+            return true;
+        }
+        return $this->settings->saveSetting($key, json_encode($layout, JSON_THROW_ON_ERROR));
+    }
+
+    /** Returns an empty array to inherit, null for invalid input, or false if discovery failed. */
+    public function planProjectLayout(int $projectId, array $requestedOrder, array $visibleIds, ?TodoProviderDiscovery $discovery = null): array|false|null
+    {
         if ($projectId < 1) return null;
         $tabs = $this->tabsForSave($discovery);
         if ($tabs === null) return false;
@@ -236,26 +256,29 @@ class TodoTabRegistry
             $visible = array_merge($visible, array_diff($savedVisible, $available));
             if (array_diff($visible, $defaultVisible) !== [] || array_diff($defaultVisible, $visible) !== []) $layout['visible'] = $visible;
         }
-        $key = 'projectsettings.'.$projectId.self::PROJECT_LAYOUT_SUFFIX;
-        if ($layout === []) {
-            $this->settings->deleteSetting($key);
-            return true;
-        }
-        return $this->settings->saveSetting($key, json_encode($layout, JSON_THROW_ON_ERROR));
+        return $layout;
     }
 
     public function resetProjectLayout(int $projectId): void
     {
         if ($projectId > 0) {
-            $this->settings->deleteSetting('projectsettings.'.$projectId.self::PROJECT_LAYOUT_SUFFIX);
-            $this->settings->deleteSetting('projectsettings.'.$projectId.'.leantimelib.todo.detail.tabWidgets');
+            foreach (self::projectLayoutKeys($projectId) as $key) $this->settings->deleteSetting($key);
         }
+    }
+
+    /** @return array{layout: string, widgets: string} */
+    public static function projectLayoutKeys(int $projectId): array
+    {
+        return [
+            'layout' => 'projectsettings.'.$projectId.self::PROJECT_LAYOUT_SUFFIX,
+            'widgets' => 'projectsettings.'.$projectId.'.leantimelib.todo.detail.tabWidgets',
+        ];
     }
 
     public function hasProjectLayout(int $projectId): bool
     {
         if ($projectId < 1) return false;
-        $value = $this->settings->getSetting('projectsettings.'.$projectId.self::PROJECT_LAYOUT_SUFFIX, null);
+        $value = $this->settings->getSetting(self::projectLayoutKeys($projectId)['layout'], null);
         return is_string($value) && $value !== '' && is_array(json_decode($value, true));
     }
 
@@ -270,7 +293,7 @@ class TodoTabRegistry
     public function getTabWidgets(?int $projectId = null): array
     {
         if ($projectId !== null && $projectId > 0) {
-            $project = $this->settings->getSetting('projectsettings.'.$projectId.'.leantimelib.todo.detail.tabWidgets', null);
+            $project = $this->settings->getSetting(self::projectLayoutKeys($projectId)['widgets'], null);
             if (is_string($project)) {
                 $decoded = json_decode($project, true);
                 if (is_array($decoded)) return $decoded;
@@ -305,7 +328,7 @@ class TodoTabRegistry
             }
         }
         $key = $projectId && $projectId > 0
-            ? 'projectsettings.'.$projectId.'.leantimelib.todo.detail.tabWidgets'
+            ? self::projectLayoutKeys($projectId)['widgets']
             : 'leantimelib.todo.detail.tabWidgets';
         if ($activeTab !== null && in_array($activeTab, $tabs, true)) $normalized['activeTab'] = $activeTab;
         return $this->settings->saveSetting($key, json_encode($normalized, JSON_THROW_ON_ERROR));
@@ -319,7 +342,7 @@ class TodoTabRegistry
 
     private function readProjectLayout(int $projectId): array
     {
-        $value = $this->settings->getSetting('projectsettings.'.$projectId.self::PROJECT_LAYOUT_SUFFIX, '{}');
+        $value = $this->settings->getSetting(self::projectLayoutKeys($projectId)['layout'], '{}');
         if (! is_string($value)) return [];
         $layout = json_decode($value, true);
         return is_array($layout) ? $layout : [];

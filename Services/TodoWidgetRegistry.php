@@ -157,6 +157,24 @@ class TodoWidgetRegistry
         $discovery ??= new TodoProviderDiscovery();
         if (! $discovery->tabs()['complete'] || ! $discovery->widgets()['complete']) return false;
         $tabs = $this->tabs->getTabs(null, true, $projectId, $discovery);
+        $value = $this->planLayout($regions, $parked, $projectId, $requestedParkedTargets, $tabs, $discovery);
+        if ($value === null) {
+            $this->reset($projectId);
+            return true;
+        }
+        $key = $projectId > 0 ? self::projectLayoutKey($projectId) : self::SETTING;
+        return $this->settings->saveSetting($key, $value);
+    }
+
+    /** Returns null to inherit the instance layout or false if discovery failed. */
+    public function planProjectLayout(int $projectId, array $regions, array $parked, array $requestedParkedTargets, array $tabs, TodoProviderDiscovery $discovery): string|false|null
+    {
+        if (! $discovery->tabs()['complete'] || ! $discovery->widgets()['complete']) return false;
+        return $this->planLayout($regions, $parked, $projectId, $requestedParkedTargets, $tabs, $discovery);
+    }
+
+    private function planLayout(array $regions, array $parked, ?int $projectId, array $requestedParkedTargets, array $tabs, TodoProviderDiscovery $discovery): ?string
+    {
         $widgets = $this->collectDefinitions(null, $tabs, $discovery);
         $tabs = array_column($tabs, 'id');
         $saved = $this->effectiveLayout($projectId);
@@ -222,17 +240,15 @@ class TodoWidgetRegistry
             };
             $global = $this->resolveLayout(null, null, true, $discovery);
             if ($compact($normalized) === $compact($global['regions']) && $parked === $global['parked'] && $parkedTargets === $global['parkedTargets']) {
-                $this->reset($projectId);
-                return true;
+                return null;
             }
         }
-        $key = $projectId && $projectId > 0 ? 'projectsettings.'.$projectId.self::PROJECT_SUFFIX : self::SETTING;
-        return $this->settings->saveSetting($key, json_encode(['regions' => $normalized, 'parked' => $parked, 'parkedTargets' => $parkedTargets], JSON_THROW_ON_ERROR));
+        return json_encode(['regions' => $normalized, 'parked' => $parked, 'parkedTargets' => $parkedTargets], JSON_THROW_ON_ERROR);
     }
 
     private function effectiveLayout(?int $projectId): array
     {
-        $project = $projectId && $projectId > 0 ? $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) : null;
+        $project = $projectId > 0 ? $this->readLayout(self::projectLayoutKey($projectId)) : null;
         return $project ?? $this->readLayout(self::SETTING) ?? [];
     }
 
@@ -294,13 +310,18 @@ class TodoWidgetRegistry
 
     public function reset(?int $projectId = null): void
     {
-        $key = $projectId && $projectId > 0 ? 'projectsettings.'.$projectId.self::PROJECT_SUFFIX : self::SETTING;
+        $key = $projectId > 0 ? self::projectLayoutKey($projectId) : self::SETTING;
         $this->settings->deleteSetting($key);
+    }
+
+    public static function projectLayoutKey(int $projectId): string
+    {
+        return 'projectsettings.'.$projectId.self::PROJECT_SUFFIX;
     }
 
     public function hasProjectLayout(int $projectId): bool
     {
-        return $projectId > 0 && $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) !== null;
+        return $projectId > 0 && $this->readLayout(self::projectLayoutKey($projectId)) !== null;
     }
 
     private function readLayout(string $key): ?array

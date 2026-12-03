@@ -9,6 +9,7 @@ use Leantime\Core\Auth\Permissions\PermissionService;
 use Leantime\Core\Exceptions\ValidationException;
 use Leantime\Domain\Projects\Permissions\ProjectsPermissions;
 use Leantime\Plugins\LeanLib\Services\ProjectIntegrationRegistry;
+use Leantime\Plugins\LeanLib\Services\ProjectTodoSettingsBatch;
 use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoProviderDiscovery;
 use Leantime\Plugins\LeanLib\Services\TodoSectionRegistry;
@@ -130,32 +131,66 @@ class ProjectIntegrations
             ], 422);
         }
 
-        $tabs = app(TodoTabRegistry::class);
-        if (filter_var($input['reset'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
-            $tabs->resetProjectLayout($projectId);
-            app(TodoSectionRegistry::class)->resetProjectLayout($projectId);
-            app(TodoFieldRegistry::class)->resetProjectLayout($projectId);
-            app(TodoWidgetRegistry::class)->reset($projectId);
-            return response()->json(['saved' => true, 'reset' => true]);
+        $reset = filter_var($input['reset'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        try {
+            $changes = $reset ? $this->planTodoReset($projectId) : $this->planTodoSave($projectId, $input);
+            if ($changes === false) {
+                return response()->json(['error' => 'To-do providers could not be loaded. Try again before saving the layout.'], 503);
+            }
+            if ($changes === null) {
+                return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
+            }
+            $saved = app(ProjectTodoSettingsBatch::class)->persist($changes);
+        } catch (Throwable $exception) {
+            Log::error('Leantime Library could not prepare the project To-do layout.', [
+                'project_id' => $projectId,
+                'exception_class' => $exception::class,
+                'exception_file' => basename($exception->getFile()),
+                'exception_line' => $exception->getLine(),
+            ]);
+            $saved = false;
         }
-
-        $widgets = $input['widgets'] ?? null;
-        $discovery = new TodoProviderDiscovery();
-        if (! $discovery->canSaveLayout($projectId, $widgets !== null)) {
-            return response()->json(['error' => 'To-do providers could not be loaded. Try again before saving the layout.'], 503);
-        }
-        $tabsSaved = $tabs->saveProjectLayout($projectId, $input['tabs']['order'], $input['tabs']['visible'], $discovery);
-        if ($tabsSaved === null) {
-            return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
-        }
-
-        if (! $tabsSaved
-            || ! app(TodoFieldRegistry::class)->saveLayout($input['fields'], $projectId, $discovery)
-            || ($widgets !== null && ! app(TodoWidgetRegistry::class)->saveLayout(
-                $widgets['regions'] ?? [], $widgets['parked'] ?? [], $projectId, $widgets['parkedTargets'] ?? [], $discovery
-            ))) {
+        if (! $saved) {
             return response()->json(['error' => 'The project To-do layout could not be saved.'], 500);
         }
-        return response()->json(['saved' => true]);
+        return response()->json($reset ? ['saved' => true, 'reset' => true] : ['saved' => true]);
+    }
+
+    private function planTodoReset(int $projectId): array
+    {
+        return array_fill_keys([
+            ...array_values(TodoTabRegistry::projectLayoutKeys($projectId)),
+            ...TodoSectionRegistry::projectLayoutKeys($projectId),
+            TodoFieldRegistry::projectLayoutKey($projectId),
+            TodoWidgetRegistry::projectLayoutKey($projectId),
+        ], null);
+    }
+
+    /** Returns null for invalid input, or false when provider discovery is incomplete. */
+    private function planTodoSave(int $projectId, array $input): array|false|null
+    {
+        $widgets = $input['widgets'] ?? null;
+        $discovery = new TodoProviderDiscovery();
+        if (! $discovery->canSaveLayout($projectId, $widgets !== null)) return false;
+
+        $tabs = app(TodoTabRegistry::class);
+        $tabLayout = $tabs->planProjectLayout($projectId, $input['tabs']['order'], $input['tabs']['visible'], $discovery);
+        if (! is_array($tabLayout)) return $tabLayout;
+
+        $fields = app(TodoFieldRegistry::class)->planProjectLayout($projectId, $input['fields'], $discovery);
+        if ($fields === false) return false;
+        $changes = [
+            TodoTabRegistry::projectLayoutKeys($projectId)['layout'] => $tabLayout === [] ? null : json_encode($tabLayout, JSON_THROW_ON_ERROR),
+            TodoFieldRegistry::projectLayoutKey($projectId) => $fields,
+        ];
+        if ($widgets !== null) {
+            $layout = app(TodoWidgetRegistry::class)->planProjectLayout(
+                $projectId, $widgets['regions'] ?? [], $widgets['parked'] ?? [], $widgets['parkedTargets'] ?? [],
+                $tabs->getProspectiveProjectTabs($projectId, $tabLayout, $discovery), $discovery
+            );
+            if ($layout === false) return false;
+            $changes[TodoWidgetRegistry::projectLayoutKey($projectId)] = $layout;
+        }
+        return $changes;
     }
 }

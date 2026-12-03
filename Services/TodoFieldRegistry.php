@@ -60,7 +60,7 @@ class TodoFieldRegistry
 
     public function getLayout(?int $projectId = null): array
     {
-        $saved = $projectId && $projectId > 0 ? $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) : null;
+        $saved = $projectId > 0 ? $this->readLayout(self::projectLayoutKey($projectId)) : null;
         $saved ??= $this->readLayout(self::SETTING) ?? [];
         $available = $this->fields($projectId);
 
@@ -134,7 +134,7 @@ class TodoFieldRegistry
 
     public function hasProjectOverride(int $projectId): bool
     {
-        return $projectId > 0 && $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) !== null;
+        return $projectId > 0 && $this->readLayout(self::projectLayoutKey($projectId)) !== null;
     }
 
     private function readLayout(string $key): ?array
@@ -179,8 +179,46 @@ class TodoFieldRegistry
     public function saveLayout(array $layout, ?int $projectId = null, ?TodoProviderDiscovery $discovery = null): bool
     {
         $discovery ??= new TodoProviderDiscovery();
+        if ($projectId > 0) {
+            $value = $this->planProjectLayout($projectId, $layout, $discovery);
+            if ($value === false) return false;
+            $key = self::projectLayoutKey($projectId);
+            if ($value === null) {
+                $this->settings->deleteSetting($key);
+                return true;
+            }
+            return $this->settings->saveSetting($key, $value);
+        }
+
         if (! $discovery->sections(null, ['projectId' => $projectId ?? 0])['complete']) return false;
         $available = $this->fields($projectId, $discovery);
+        $normalized = $this->normalizeLayout($layout, $available);
+        if (! $projectId) {
+            $sectionIds = array_keys(array_filter($available, static fn (array $field): bool => ($field['kind'] ?? '') === 'sections'));
+            $enabledSectionIds = array_values(array_intersect($sectionIds, array_merge($normalized['main'], $normalized['sidebar'])));
+            if (! app(TodoSectionRegistry::class)->saveEnabled($enabledSectionIds, $discovery)) return false;
+        }
+        return $this->settings->saveSetting(self::SETTING, json_encode($normalized, JSON_THROW_ON_ERROR));
+    }
+
+    /** Returns null to inherit the instance layout or false if discovery failed. */
+    public function planProjectLayout(int $projectId, array $layout, TodoProviderDiscovery $discovery): string|false|null
+    {
+        if (! $discovery->sections(null, ['projectId' => $projectId])['complete']) return false;
+        $available = $this->fields($projectId, $discovery);
+        $normalized = $this->normalizeLayout($layout, $available);
+        $inheritedWidgets = app(TodoTabRegistry::class)->getTabWidgets($projectId);
+        $instanceValue = $this->settings->getSetting(self::SETTING, null);
+        $instance = is_string($instanceValue) ? json_decode($instanceValue, true) : null;
+        $inherited = $this->layoutForFields(is_array($instance) ? $instance : [], $available);
+        $defaultLayout = $this->withLegacyWidgetOrder($inherited, $inheritedWidgets);
+
+        return $this->comparableLayout($normalized) === $this->comparableLayout($defaultLayout)
+            ? null : json_encode($normalized, JSON_THROW_ON_ERROR);
+    }
+
+    private function normalizeLayout(array $layout, array $available): array
+    {
         $zones = ['main', 'sidebar', 'auxiliary', 'hidden'];
         $normalized = array_fill_keys($zones, []);
         foreach ($zones as $zone) {
@@ -225,30 +263,17 @@ class TodoFieldRegistry
                 $normalized[$defaultZone][] = $id;
             }
         }
-        if (! $projectId) {
-            $sectionIds = array_keys(array_filter($available, static fn (array $field): bool => ($field['kind'] ?? '') === 'sections'));
-            $enabledSectionIds = array_values(array_intersect($sectionIds, array_merge($normalized['main'], $normalized['sidebar'])));
-            if (! app(TodoSectionRegistry::class)->saveEnabled($enabledSectionIds, $discovery)) return false;
-        }
-        if ($projectId && $projectId > 0) {
-            $key = 'projectsettings.'.$projectId.self::PROJECT_SUFFIX;
-            $inheritedWidgets = app(TodoTabRegistry::class)->getTabWidgets($projectId);
-            $instanceValue = $this->settings->getSetting(self::SETTING, null);
-            $instance = is_string($instanceValue) ? json_decode($instanceValue, true) : null;
-            $inherited = $this->layoutForFields(is_array($instance) ? $instance : [], $available);
-            $defaultLayout = $this->withLegacyWidgetOrder($inherited, $inheritedWidgets);
-            if ($this->comparableLayout($normalized) === $this->comparableLayout($defaultLayout)) {
-                $this->settings->deleteSetting($key);
-                return true;
-            }
-            return $this->settings->saveSetting($key, json_encode($normalized, JSON_THROW_ON_ERROR));
-        }
-        return $this->settings->saveSetting(self::SETTING, json_encode($normalized, JSON_THROW_ON_ERROR));
+        return $normalized;
     }
 
     public function resetProjectLayout(int $projectId): void
     {
-        if ($projectId > 0) $this->settings->deleteSetting('projectsettings.'.$projectId.self::PROJECT_SUFFIX);
+        if ($projectId > 0) $this->settings->deleteSetting(self::projectLayoutKey($projectId));
+    }
+
+    public static function projectLayoutKey(int $projectId): string
+    {
+        return 'projectsettings.'.$projectId.self::PROJECT_SUFFIX;
     }
 
     public function resetLayout(): void
