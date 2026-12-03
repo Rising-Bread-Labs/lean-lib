@@ -74,8 +74,8 @@ class TodoLayoutEditor
             if (!$tab['builtin']) $tabPanels[$tab['id']] = '<div class="lt-library-preview-native">Plugin provided tab content. The tab can be selected and ordered here; the provider owns its component layout.</div>';
         }
         foreach ($allTabs as $tab) {
-            if (!$tab['enabled']) continue;
-            $html .= '<section data-todo-preview-panel="'.$this->e($tab['id']).'"'.($tab['id'] === $activePreviewTab ? '' : ' hidden').'><header>'.$this->e($tab['label']).'</header>';
+            if (!$tab['enabled'] && !$canEdit) continue;
+            $html .= '<section data-todo-preview-panel="'.$this->e($tab['id']).'"'.($tab['enabled'] && $tab['id'] === $activePreviewTab ? '' : ' hidden').'><header>'.$this->e($tab['label']).'</header>';
             $html .= $tabPanels[$tab['id']] ?? '<div class="lt-library-preview-native">Tab content</div>';
             $html .= $this->renderContentWidgetZones($contentWidgetLayout, $tab['id'], $global, $canEdit);
             $html .= '</section>';
@@ -83,6 +83,9 @@ class TodoLayoutEditor
         $html .= '</div>';
         if ($global || $canEdit) {
             $html .= '<aside class="lt-library-ticket__parked"><header><strong>Parked widgets</strong><small>Available across all tabs</small></header><ol class="lt-library-zone" data-library-zone="parked" data-todo-generic-region="parked">';
+            foreach ($allTabs as $tab) {
+                if (!$tab['enabled']) $html .= $this->widget('tabs', $tab['id'], $tab['label'], $tab['icon'], 'parked', $tab['builtin'] ? 'Leantime tab' : 'Plugin tab', $global, $canEdit, null, $tab['id']);
+            }
             foreach ($layout['hidden'] as $id) {
                 if (isset($sectionMap[$id])) $html .= $this->sidebarSectionWidget($sectionMap[$id], [], 'parked', $global, $canEdit);
                 else $html .= $this->fieldWidget($id, 'parked', $global, $canEdit, null, 'ticketdetails');
@@ -111,7 +114,8 @@ class TodoLayoutEditor
 
     private function renderContentWidgetZones(array $layout, string $tabId, bool $global, bool $canEdit): string
     {
-        $regions = $layout['regions'][$tabId] ?? [];
+        // A parked tab has no active widget placements, but its slots must be ready on restore.
+        $regions = $layout['regions'][$tabId] ?? array_fill_keys($tabId === 'ticketdetails' ? ['content', 'main', 'sidebar', 'auxiliary'] : ['content'], []);
         $names = array_keys($regions);
         $html = '<section class="lt-library-generic-widgets"><h4>Plugin widget slots</h4><p class="lt-library-workspace__hint">Slots are active destinations on this tab. Parked widgets are out of the layout and return to their last valid destination when restored.</p><div class="lt-library-generic-widgets__grid">';
         foreach ($names as $region) {

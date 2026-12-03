@@ -31,11 +31,13 @@
             autosaveStatus.dataset.saveState = state || '';
         }
 
+        const visibleTabSelector = '[data-library-zone="tabs"] > [data-widget-kind="tabs"]';
+
         function selectTodoPreviewTab(tabId) {
             workspace.querySelectorAll('[data-todo-preview-panel]').forEach((panel) => {
                 panel.hidden = panel.dataset.todoPreviewPanel !== tabId;
             });
-            workspace.querySelectorAll('[data-library-zone="tabs"] > [data-widget-kind="tabs"]').forEach((tab) => {
+            workspace.querySelectorAll(visibleTabSelector).forEach((tab) => {
                 const selected = tab.dataset.widgetId === tabId;
                 tab.classList.toggle('is-preview-active', selected);
                 tab.setAttribute('aria-current', selected ? 'true' : 'false');
@@ -44,8 +46,13 @@
             if (activeInput) activeInput.value = tabId;
         }
 
-        const initialPreviewTab = workspace.querySelector('[data-todo-preview-panel]:not([hidden])');
-        if (initialPreviewTab) selectTodoPreviewTab(initialPreviewTab.dataset.todoPreviewPanel);
+        function syncTodoPreviewTab() {
+            const active = workspace.querySelector('[data-todo-preview-panel]:not([hidden])')?.dataset.todoPreviewPanel;
+            const visibleTabs = Array.from(workspace.querySelectorAll(visibleTabSelector), (tab) => tab.dataset.widgetId);
+            selectTodoPreviewTab(visibleTabs.includes(active) ? active : (visibleTabs[0] || ''));
+        }
+
+        syncTodoPreviewTab();
 
         function hasBlankNewSection() {
             return Array.from(workspace.querySelectorAll('[data-section-new] [data-section-label-input]'))
@@ -193,6 +200,13 @@
             if (item.dataset.widgetKind === 'tabs') {
                 const enabled = item.querySelector('input[name="tabEnabled[]"]');
                 if (enabled) enabled.disabled = zoneName === 'parked';
+                if (zoneName === 'parked') {
+                    item.setAttribute('aria-label', 'Hidden widget');
+                    item.removeAttribute('aria-current');
+                    item.classList.remove('is-preview-active');
+                } else {
+                    item.removeAttribute('aria-label');
+                }
             } else {
                 const placement = item.querySelector('[data-placement-input]');
                 if (placement) placement.name = 'fieldLayout[' + (zoneName === 'parked' ? 'parked' : zoneName) + '][]';
@@ -209,6 +223,10 @@
                     button.removeAttribute('data-widget-add');
                     button.textContent = '×';
                     button.title = 'Hide';
+                }
+                if (item.dataset.widgetKind === 'tabs') {
+                    const label = item.querySelector('.lt-library-widget__label')?.textContent;
+                    if (label) button.setAttribute('aria-label', button.title + ' ' + label);
                 }
             }
         }
@@ -501,7 +519,7 @@
                     : ['sidebar', 'parked'].includes(zone.dataset.libraryZone);
             if (!allowed) return;
             if (kind === 'tabs' && zone.dataset.libraryZone === 'parked'
-                && workspace.querySelectorAll('[data-library-zone="tabs"] > [data-widget-kind="tabs"]').length <= 1) {
+                && dragged.matches(visibleTabSelector) && workspace.querySelectorAll(visibleTabSelector).length <= 1) {
                 setStatus('Keep at least one To-do tab visible.', 'error');
                 return;
             }
@@ -527,13 +545,12 @@
             if (target === dragged) return;
             if (!target || target.dataset.widgetKind !== kind || target.parentElement !== destination) {
                 destination.appendChild(dragged);
-                place(dragged, destination);
-                draggedChanged = true;
-                return;
+            } else {
+                const after = event.clientY > target.getBoundingClientRect().top + target.getBoundingClientRect().height / 2;
+                destination.insertBefore(dragged, after ? target.nextSibling : target);
             }
-            const after = event.clientY > target.getBoundingClientRect().top + target.getBoundingClientRect().height / 2;
-            destination.insertBefore(dragged, after ? target.nextSibling : target);
             place(dragged, destination);
+            if (kind === 'tabs') syncTodoPreviewTab();
             draggedChanged = true;
         });
         workspace.addEventListener('drop', function (event) {
@@ -571,7 +588,8 @@
                 return;
             }
             const tabItem = event.target.closest('[data-widget-kind="tabs"]');
-            if (tabItem && workspace.contains(tabItem) && tabItem.parentElement?.dataset.libraryZone === 'tabs') {
+            if (tabItem && workspace.contains(tabItem) && tabItem.matches(visibleTabSelector)
+                && !event.target.closest('[data-widget-park], [data-widget-add]')) {
                 const panelId = tabItem.dataset.widgetId;
                 selectTodoPreviewTab(panelId);
                 scheduleSave();
@@ -628,15 +646,10 @@
             if (!button) return;
             const item = button.closest('[data-widget-kind]');
             if (!item) return;
-            const defaultZone = item.dataset.defaultZone || (item.dataset.widgetKind === 'tabs' ? 'tabs' : 'sidebar');
+            const isTab = item.dataset.widgetKind === 'tabs';
+            const defaultZone = item.dataset.defaultZone || (isTab ? 'tabs' : 'sidebar');
             const name = button.hasAttribute('data-widget-add') ? defaultZone : 'parked';
-            if (item.dataset.widgetKind === 'tabs' && name !== 'parked') {
-                const panel = workspace.querySelector('[data-todo-preview-panel="' + CSS.escape(item.dataset.widgetId) + '"]');
-                const target = workspace.querySelector('.lt-library-ticket__preview-tabs');
-                if (panel && target) target.appendChild(panel);
-            }
-            if (item.dataset.widgetKind === 'tabs' && name === 'parked'
-                && workspace.querySelectorAll('[data-library-zone="tabs"] > [data-widget-kind="tabs"]').length <= 1) {
+            if (isTab && name === 'parked' && workspace.querySelectorAll(visibleTabSelector).length <= 1) {
                 setStatus('Keep at least one To-do tab visible.', 'error');
                 return;
             }
@@ -644,19 +657,11 @@
                 ? groupZone(item.dataset.parentSection)
                 : workspace.querySelector('[data-library-zone="' + name + '"]');
             if (zone) {
-                const tabPanel = item.dataset.widgetKind === 'tabs'
-                    ? workspace.querySelector('[data-todo-preview-panel="' + CSS.escape(item.dataset.widgetId) + '"]')
-                    : null;
-                const wasSelected = !!(tabPanel && !tabPanel.hidden);
+                const keepFocus = isTab && document.activeElement === button;
                 zone.appendChild(item);
                 place(item, zone);
-                if (tabPanel && name === 'parked') {
-                    tabPanel.hidden = true;
-                    if (wasSelected) {
-                        const nextTab = workspace.querySelector('[data-library-zone="tabs"] > [data-widget-kind="tabs"]');
-                        if (nextTab) selectTodoPreviewTab(nextTab.dataset.widgetId);
-                    }
-                }
+                if (isTab) syncTodoPreviewTab();
+                if (keepFocus) button.focus();
                 scheduleSave();
             }
         });
