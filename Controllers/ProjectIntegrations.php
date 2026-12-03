@@ -138,8 +138,9 @@ class ProjectIntegrations
 
         $tabsSaved = $tabs->setProjectLayout($projectId, $input['tabs']['order'], $input['tabs']['visible']);
         $fieldsSaved = $fields->saveLayout($input['fields'], $projectId);
-        $widgets = $input['widgets'] ?? [];
-        $widgetsSaved = $contentWidgets->saveLayout($widgets['regions'] ?? [], $widgets['parked'] ?? [], $projectId, $widgets['parkedTargets'] ?? []);
+        $widgets = $input['widgets'] ?? null;
+        $widgetsSaved = $widgets === null
+            || $contentWidgets->saveLayout($widgets['regions'] ?? [], $widgets['parked'] ?? [], $projectId, $widgets['parkedTargets'] ?? []);
         if (! $tabsSaved || ! $fieldsSaved || ! $widgetsSaved) {
             return response()->json(['error' => 'The project To-do layout could not be saved.'], 500);
         }
