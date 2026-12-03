@@ -195,13 +195,46 @@ namespace {
         expectSame(null, $presenter->fromPluginFolder('PartialMissing')['version'], 'Folder-only header has no registration fallback');
         expectSame('Old Author', $presenter->fromManagerPlugin($installed[2])['authors'][0]['name'], 'An invalid object is distinct from an empty author list');
 
+        $invalidFields = [
+            'MissingDescription' => ['description' => null, 'error' => 'Add a string "description" field to composer.json.'],
+            'InvalidDescription' => ['description' => false, 'error' => 'Add a string "description" field to composer.json.'],
+            'MissingHomepage' => ['homepage' => null, 'error' => 'Add a string "homepage" field to composer.json.'],
+            'InvalidHomepageType' => ['homepage' => false, 'error' => 'Add a string "homepage" field to composer.json.'],
+            'InvalidHomepageUrl' => ['homepage' => 'ftp://example.com', 'error' => 'The homepage field must be an HTTP or HTTPS URL, or an empty string.'],
+        ];
+        foreach ($invalidFields as $folder => $fixture) {
+            $path = $pluginRoot.'/'.$folder;
+            mkdir($path, 0700, true);
+            $error = $fixture['error'];
+            unset($fixture['error']);
+            $manifest = array_replace($package, ['authors' => $authors], $fixture);
+            $manifest = array_filter($manifest, static fn ($value) => $value !== null);
+            file_put_contents($path.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+            expectSame([$error], $preflight->inspect($folder)['errors'], $folder.' preflight errors');
+            $installed[] = (object) [
+                'id' => count($installed) + 1,
+                'foldername' => $folder,
+                'format' => 'folder',
+                'name' => 'fixture/metadata',
+                'description' => 'Registered description',
+                'version' => '1.0.0',
+                'homepage' => 'https://registered.example.com',
+                'authors' => $authors,
+            ];
+        }
+
         $connection = new class {
             public array $updates = [];
-            private int $id;
+            public array $rows = [];
+            public ?Closure $beforeTransaction = null;
+            private array $conditions;
 
-            public function transaction(callable $callback): void
+            public function transaction(callable $callback): mixed
             {
-                $callback();
+                if ($this->beforeTransaction !== null) {
+                    ($this->beforeTransaction)();
+                }
+                return $callback();
             }
 
             public function table(string $table): self
@@ -210,22 +243,38 @@ namespace {
                 return $this;
             }
 
-            public function where(string $column, int $id): self
+            public function where(array|string $column, ?int $id = null): self
             {
-                expectSame('id', $column, 'Metadata row identity');
-                $this->id = $id;
+                $this->conditions = is_array($column) ? $column : [$column => $id];
                 return $this;
             }
 
-            public function update(array $fields): void
+            public function update(array $fields): int
             {
-                $this->updates[$this->id] = $fields;
+                $id = $this->conditions['id'];
+                $row = $this->rows[$id] ?? null;
+                if ($row === null) {
+                    return 0;
+                }
+                foreach ($this->conditions as $key => $value) {
+                    if (($row->$key ?? null) !== $value) {
+                        return 0;
+                    }
+                }
+                $this->updates[$id] = $fields;
+                foreach ($fields as $key => $value) {
+                    $row->$key = $value;
+                }
+                return 1;
             }
         };
+        foreach ($installed as $plugin) {
+            $connection->rows[$plugin->id] = $plugin;
+        }
         $sync = new PluginMetadataSynchronizer(new Db($connection), new Plugins($installed));
         $counts = $sync->syncInstalledPluginMetadata();
         expectSame(3, $counts['updated'], 'Refresh updates valid packages');
-        expectSame(9, $counts['skipped'], 'Refresh skips invalid author lists and partial manifests');
+        expectSame(14, $counts['skipped'], 'Refresh skips invalid or partial manifests');
         expectSame([1, 2, 9], array_keys($connection->updates), 'Refreshed package rows');
         $fields = [
             'name' => 'fixture/metadata',
@@ -244,18 +293,30 @@ namespace {
         ];
         expectSame($inventoryKeys, Cache::$invalidated, 'Refresh invalidates only the enabled-plugin inventory');
 
-        foreach ($connection->updates as $id => $updatedFields) {
-            $record = $installed[$id - 1];
-            foreach ($updatedFields as $field => $value) {
-                $record->$field = $value;
-            }
-        }
         $connection->updates = [];
         Cache::$invalidated = [];
         $counts = $sync->syncInstalledPluginMetadata();
         expectSame(3, $counts['unchanged'], 'Refresh recognizes current metadata');
         expectSame([], $connection->updates, 'Repeated refresh makes no writes');
         expectSame($inventoryKeys, Cache::$invalidated, 'A repeated refresh still clears cached inventory');
+
+        foreach ([1, 2, 9] as $id) {
+            $connection->rows[$id]->version = '1.5.0';
+        }
+        $connection->beforeTransaction = static function () use ($connection): void {
+            $connection->rows[1]->version = '3.0.0';
+            $connection->rows[1]->description = 'Native update';
+            unset($connection->rows[2]);
+            $connection->rows[9]->enabled = false;
+        };
+        $counts = $sync->syncInstalledPluginMetadata();
+        expectSame(1, $counts['updated'], 'Count only rows actually refreshed');
+        expectSame(16, $counts['skipped'], 'Count removed and replaced registrations as skipped');
+        expectSame([9], array_keys($connection->updates), 'Refresh can overlap disable without changing enablement');
+        expectSame('3.0.0', $connection->rows[1]->version, 'Refresh leaves native replacement unchanged');
+        expectSame('Native update', $connection->rows[1]->description, 'Refresh leaves native replacement metadata intact');
+        expectSame(false, isset($connection->rows[2]), 'Refresh does not recreate a removed registration');
+        expectSame(false, $connection->rows[9]->enabled, 'Refresh does not re-enable a disabled plugin');
     } finally {
         if (is_dir($sandbox)) {
             foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($sandbox, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {

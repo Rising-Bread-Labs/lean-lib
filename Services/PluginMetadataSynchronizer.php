@@ -8,9 +8,8 @@ use Leantime\Domain\Plugins\Repositories\Plugins as PluginRepository;
 use RuntimeException;
 
 /**
- * Refreshes the display metadata Leantime copied from installed plugin packages.
- * Leantime 3.10.0's Plugins repository has no update method, so this service uses
- * its database connection with an explicit metadata-only column allowlist.
+ * Refreshes registration metadata from installed plugin packages, with an explicit
+ * column allowlist that keeps lifecycle fields and credentials in Leantime's control.
  */
 class PluginMetadataSynchronizer
 {
@@ -66,26 +65,15 @@ class PluginMetadataSynchronizer
             }
 
             $metadata = json_decode((string) @file_get_contents($composerPath));
-            if (! $metadata instanceof \stdClass
-                || ! is_string($metadata->name ?? null)
-                || trim($metadata->name) === ''
-                || ! is_string($metadata->version ?? null)
-                || trim($metadata->version) === '') {
-                $skipped++;
-                continue;
-            }
-
-            if (PluginComposerMetadata::authorErrors($metadata->authors ?? null) !== []) {
-                // Do not invent missing author fields during refresh. Leave the
-                // existing database row untouched until the package metadata is fixed.
+            if (! $metadata instanceof \stdClass || PluginComposerMetadata::registrationErrors($metadata) !== []) {
                 $skipped++;
                 continue;
             }
             $fields = [
                 'name' => trim($metadata->name),
-                'description' => is_string($metadata->description ?? null) ? $metadata->description : '',
+                'description' => $metadata->description,
                 'version' => trim($metadata->version),
-                'homepage' => is_string($metadata->homepage ?? null) ? $metadata->homepage : '',
+                'homepage' => $metadata->homepage,
                 'authors' => json_encode($metadata->authors, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             ];
             $currentAuthors = is_array($plugin->authors ?? null)
@@ -101,29 +89,42 @@ class PluginMetadataSynchronizer
                 continue;
             }
 
-            $pendingUpdates[] = ['id' => (int) $plugin->id, 'fields' => $fields];
+            $pendingUpdates[] = [
+                'registration' => [
+                    'id' => (int) $plugin->id,
+                    'foldername' => $folder,
+                    'format' => $plugin->format ?? null,
+                    'name' => $plugin->name ?? null,
+                    'version' => $plugin->version ?? null,
+                ],
+                'fields' => $fields,
+            ];
         }
 
-        $this->db->transaction(function () use ($pendingUpdates): void {
+        $updated = $this->db->transaction(function () use ($pendingUpdates): int {
+            $updated = 0;
             foreach ($pendingUpdates as $update) {
-                $this->db->table('zp_plugins')
-                    ->where('id', $update['id'])
+                // Leave a registration removed or replaced by a native action alone.
+                $updated += $this->db->table('zp_plugins')
+                    ->where($update['registration'])
                     ->update($update['fields']);
             }
+
+            return $updated;
         });
+        $skipped += count($pendingUpdates) - $updated;
 
         // Leantime 3.17 keys the enabled inventory by host version. Keep the legacy key clear too.
         $installationCache = Cache::store('installation');
         $installationCache->forget('plugins.enabledPlugins');
         $installationCache->forget('plugins.enabledPlugins.'.get_release_version());
 
-        $updated = count($pendingUpdates);
         return [
             'updated' => $updated,
             'unchanged' => $unchanged,
             'skipped' => $skipped,
             'message' => sprintf(
-                'Refreshed metadata for %d plugin(s); %d already current; %d skipped because metadata was unavailable or incomplete. Plugin code, enablement, licenses, and install dates were left unchanged.',
+                'Refreshed metadata for %d plugin(s). %d already current. %d skipped due to unavailable or invalid metadata or a registration change during refresh. Plugin code, enablement, licenses, and install dates were left unchanged.',
                 $updated,
                 $unchanged,
                 $skipped

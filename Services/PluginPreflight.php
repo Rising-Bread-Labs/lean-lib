@@ -32,7 +32,6 @@ class PluginPreflight
     /** @return array{valid:bool,errors:list<string>,metadata:array} */
     private function inspectManifest(string $folder, ?string $format): array
     {
-        $errors = [];
         if ($folder === '' || basename($folder) !== $folder || !preg_match('/^[a-zA-Z0-9_.-]{1,100}$/', $folder)) {
             return ['valid' => false, 'errors' => ['The plugin folder name is invalid.'], 'metadata' => []];
         }
@@ -71,24 +70,7 @@ class PluginPreflight
         // Preserve the associative metadata returned by inspect() for its callers.
         $metadata = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
 
-        foreach (['name', 'description', 'version', 'homepage'] as $field) {
-            if (!array_key_exists($field, $metadata) || !is_string($metadata[$field])) {
-                $errors[] = sprintf('Add a string "%s" field to composer.json.', $field);
-            } elseif ($field === 'name' && trim($metadata[$field]) === '') {
-                $errors[] = 'The name field must not be empty.';
-            } elseif ($field === 'version' && trim($metadata[$field]) === '') {
-                $errors[] = 'The version field must not be empty.';
-            }
-        }
-        if (is_string($metadata['homepage'] ?? null) && trim($metadata['homepage']) !== '') {
-            $homepage = trim($metadata['homepage']);
-            if (filter_var($homepage, FILTER_VALIDATE_URL) === false
-                || !in_array(strtolower((string) parse_url($homepage, PHP_URL_SCHEME)), ['http', 'https'], true)) {
-                $errors[] = 'The homepage field must be an HTTP or HTTPS URL, or an empty string.';
-            }
-        }
-
-        $errors = array_merge($errors, PluginComposerMetadata::authorErrors($composer->authors ?? null));
+        $errors = PluginComposerMetadata::registrationErrors($composer);
 
         return ['valid' => $errors === [], 'errors' => array_values(array_unique($errors)), 'metadata' => $metadata];
     }
