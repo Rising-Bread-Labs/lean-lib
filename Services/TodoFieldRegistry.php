@@ -9,6 +9,7 @@ class TodoFieldRegistry
 {
     public const INSTANCE_LAYOUT_KEY = 'leantimelib.todo.detail.fieldLayout';
     private const PROJECT_SUFFIX = '.leantimelib.todo.detail.fieldLayout';
+    private const ZONES = ['main', 'sidebar', 'auxiliary', 'hidden'];
     private const FIELDS = [
         'headline' => ['label' => 'Title', 'zone' => 'main', 'selector' => '[name="headline"]'],
         'status' => ['label' => 'Status', 'zone' => 'main', 'selector' => '#status-select'],
@@ -74,7 +75,7 @@ class TodoFieldRegistry
 
     private function layoutForFields(array $saved, array $available): array
     {
-        $zones = ['main', 'sidebar', 'auxiliary', 'hidden'];
+        $zones = self::ZONES;
         $layout = array_fill_keys($zones, []);
         foreach ($zones as $zone) {
             $ids = is_array($saved[$zone] ?? null) ? $saved[$zone] : [];
@@ -197,7 +198,7 @@ class TodoFieldRegistry
 
         if (! $discovery->sections(null, ['projectId' => $projectId ?? 0])['complete']) return false;
         $available = $this->fields($projectId, $discovery);
-        $normalized = $this->normalizeLayout($layout, $available);
+        $normalized = $this->retainUnavailableLayout($this->normalizeLayout($layout, $available), $this->readLayout(self::INSTANCE_LAYOUT_KEY) ?? [], $available);
         if (! $projectId) {
             if (! app(TodoSectionRegistry::class)->saveEnabled($this->enabledSectionIds($available, $normalized), $discovery)) return false;
         }
@@ -209,7 +210,7 @@ class TodoFieldRegistry
     {
         if (! $discovery->sections(null, ['projectId' => 0])['complete']) return false;
         $fields = $this->fieldsWithSidebar(null, $discovery, $sidebarDefinitions);
-        $normalized = $this->normalizeLayout($layout, $fields);
+        $normalized = $this->retainUnavailableLayout($this->normalizeLayout($layout, $fields), $this->readLayout(self::INSTANCE_LAYOUT_KEY) ?? [], $fields);
         $disabledSections = app(TodoSectionRegistry::class)->planEnabled($this->enabledSectionIds($fields, $normalized), $discovery);
         if ($disabledSections === false) return false;
         return [
@@ -232,20 +233,43 @@ class TodoFieldRegistry
     {
         if (! $discovery->sections(null, ['projectId' => $projectId])['complete']) return false;
         $available = $this->fields($projectId, $discovery);
-        $normalized = $this->normalizeLayout($layout, $available);
+        $instance = $this->readLayout(self::INSTANCE_LAYOUT_KEY) ?? [];
+        $saved = $this->readLayout(self::projectLayoutKey($projectId)) ?? $instance;
+        $normalized = $this->retainUnavailableLayout($this->normalizeLayout($layout, $available), $saved, $available);
         $inheritedWidgets = app(TodoTabRegistry::class)->getTabWidgets($projectId);
-        $instanceValue = $this->settings->getSetting(self::INSTANCE_LAYOUT_KEY, null);
-        $instance = is_string($instanceValue) ? json_decode($instanceValue, true) : null;
-        $inherited = $this->layoutForFields(is_array($instance) ? $instance : [], $available);
-        $defaultLayout = $this->withLegacyWidgetOrder($inherited, $inheritedWidgets);
+        $inherited = $this->withLegacyWidgetOrder($this->layoutForFields($instance, $available), $inheritedWidgets);
+        $defaultLayout = $this->retainUnavailableLayout($inherited, $instance, $available);
 
         return $this->comparableLayout($normalized) === $this->comparableLayout($defaultLayout)
             ? null : json_encode($normalized, JSON_THROW_ON_ERROR);
     }
 
+    private function retainUnavailableLayout(array $layout, array $saved, array $available): array
+    {
+        $placed = array_fill_keys([...$layout['main'], ...$layout['sidebar'], ...$layout['auxiliary'], ...$layout['hidden']], true);
+        foreach (self::ZONES as $zone) {
+            if (!is_array($saved[$zone] ?? null)) continue;
+            $layout[$zone] = TodoLayoutOrder::restoreUnavailable($layout[$zone], $saved[$zone], $available, TodoSectionRegistry::isProviderSectionId(...), $placed);
+            foreach ($layout[$zone] as $id) $placed[$id] = true;
+        }
+
+        $groups = is_array($saved['groups'] ?? null) ? $saved['groups'] : [];
+        $grouped = array_fill_keys(array_merge(...array_values($layout['groups'])), true);
+        $sidebar = [...$layout['sidebar'], ...$layout['hidden']];
+        foreach ($groups as $group => $savedChildren) {
+            // Removed sidebar headers are user edits, not unavailable provider sections.
+            if (($available[$group]['kind'] ?? '') !== 'sectionHeader' || !is_array($savedChildren)) continue;
+            $savedChildren = array_values(array_intersect(array_filter($savedChildren, 'is_string'), $sidebar));
+            $children = TodoLayoutOrder::restoreUnavailable($layout['groups'][$group] ?? [], $savedChildren, $available, TodoSectionRegistry::isProviderSectionId(...), $grouped);
+            if ($children !== []) $layout['groups'][$group] = $children;
+            foreach ($children as $child) $grouped[$child] = true;
+        }
+        return $layout;
+    }
+
     private function normalizeLayout(array $layout, array $available): array
     {
-        $zones = ['main', 'sidebar', 'auxiliary', 'hidden'];
+        $zones = self::ZONES;
         $normalized = array_fill_keys($zones, []);
         foreach ($zones as $zone) {
             foreach ($layout[$zone] ?? [] as $id) {

@@ -285,26 +285,7 @@ class TodoWidgetRegistry
 
     private function restoreUnavailableIds(array $current, array $saved, array $widgets, array $used = []): array
     {
-        $previous = null;
-        $pending = [];
-        foreach ($saved as $id) {
-            if (!$this->isWidgetId($id)) continue;
-            $position = array_search($id, $current, true);
-            if ($position !== false) {
-                // Insert before the next surviving neighbor without changing submitted order.
-                if ($pending !== []) array_splice($current, $position, 0, $pending);
-                $pending = [];
-                $previous = $id;
-            } elseif (!isset($widgets[$id]) && !isset($used[$id])) {
-                $pending[] = $id;
-                $used[$id] = true;
-            }
-        }
-        if ($pending !== []) {
-            $tail = $previous === null ? count($current) : array_search($previous, $current, true) + 1;
-            array_splice($current, $tail, 0, $pending);
-        }
-        return $current;
+        return TodoLayoutOrder::restoreUnavailable($current, $saved, $widgets, $this->isWidgetId(...), $used);
     }
 
     private function dormantPlacements(array $regions, array $registeredTabs, array $widgets): array

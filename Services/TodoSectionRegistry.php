@@ -59,8 +59,7 @@ class TodoSectionRegistry
     private function resolveSections(array $sections, mixed $ticket, array $params, bool $includeDisabled): array
     {
         $normalized = [];
-        // Sidebar headers use a Library-owned ID prefix in this shared widget namespace.
-        $seen = array_fill_keys(TodoFieldRegistry::reservedWidgetIds(), true);
+        $seen = [];
         foreach ($sections as $index => $section) {
             if (! is_array($section)) {
                 Log::error('Leantime Library skipped a malformed To-do section contribution.', ['index' => $index]);
@@ -70,8 +69,7 @@ class TodoSectionRegistry
             $label = $section['label'] ?? null;
             $icon = $section['icon'] ?? '';
             $render = $section['render'] ?? null;
-            if (! is_string($id) || ! preg_match('/^[a-zA-Z][a-zA-Z0-9_-]{0,119}$/', $id)
-                || str_starts_with($id, 'sidebar-') || isset($seen[$id]) || ! is_string($label) || trim($label) === ''
+            if (! self::isProviderSectionId($id) || isset($seen[$id]) || ! is_string($label) || trim($label) === ''
                 || ! is_string($icon) || ! preg_match('/^[a-zA-Z0-9 _-]*$/', $icon)
                 || ! is_callable($render)) {
                 Log::error('Leantime Library skipped an invalid To-do section contribution.', ['section_id' => is_string($id) ? substr($id, 0, 120) : null, 'index' => $index]);
@@ -106,6 +104,12 @@ class TodoSectionRegistry
         unset($section);
         if (! $includeDisabled) $normalized = array_values(array_filter($normalized, static fn (array $section): bool => $section['enabled']));
         return $normalized;
+    }
+
+    public static function isProviderSectionId(mixed $id): bool
+    {
+        return is_string($id) && preg_match('/^[a-zA-Z][a-zA-Z0-9_-]{0,119}$/', $id) === 1
+            && !str_starts_with($id, 'sidebar-') && !in_array($id, TodoFieldRegistry::reservedWidgetIds(), true);
     }
 
     /** Render per-project controls for plugin sections; global Library defaults are inherited until changed. */
@@ -181,7 +185,8 @@ class TodoSectionRegistry
         $sections = $this->sectionsForSave(null);
         if ($sections === null) return false;
         $availableIds = array_column($sections, 'id');
-        return $this->settings->saveSetting(self::ORDER_SETTING, json_encode($this->normalizeOrder($requestedOrder, $availableIds), JSON_THROW_ON_ERROR));
+        $order = $this->normalizeOrder($requestedOrder, $availableIds, $this->readSavedOrder());
+        return $this->settings->saveSetting(self::ORDER_SETTING, json_encode($order, JSON_THROW_ON_ERROR));
     }
 
     public function saveEnabled(array $enabledIds, ?TodoProviderDiscovery $discovery = null): bool
@@ -196,7 +201,9 @@ class TodoSectionRegistry
         if ($sections === null) return false;
         $availableIds = array_column($sections, 'id');
         $enabledIds = array_values(array_intersect($availableIds, array_filter($enabledIds, 'is_string')));
-        return json_encode(array_values(array_diff($availableIds, $enabledIds)), JSON_THROW_ON_ERROR);
+        $disabled = array_diff($availableIds, $enabledIds);
+        $unavailable = array_filter(array_diff($this->readDisabledIds(), $availableIds), self::isProviderSectionId(...));
+        return json_encode(array_values(array_unique([...$disabled, ...$unavailable])), JSON_THROW_ON_ERROR);
     }
 
     public static function instanceLayoutKeys(): array
@@ -210,11 +217,12 @@ class TodoSectionRegistry
         $sections = $this->sectionsForSave(null);
         if ($sections === null) return false;
         $available = array_column($sections, 'id');
-        $order = $this->normalizeOrder($requestedOrder, $available);
-        $defaults = array_column($sections, 'id');
+        $instanceOrder = $this->readSavedOrder();
+        $order = $this->normalizeOrder($requestedOrder, $available, $this->readProjectOrder($projectId) ?: $instanceOrder);
+        $defaults = $this->normalizeOrder($available, $available, $instanceOrder);
         $visibleIds = array_values(array_intersect($available, array_filter($visibleIds, 'is_string')));
         $defaultVisible = array_column(array_filter($sections, static fn (array $section): bool => $section['defaultEnabled']), 'id');
-        $overrides = [];
+        $overrides = array_filter(array_diff_key($this->readProjectOverrides($projectId), array_fill_keys($available, true)), self::isProviderSectionId(...), ARRAY_FILTER_USE_KEY);
         foreach ($available as $id) {
             $default = in_array($id, $defaultVisible, true);
             $visible = in_array($id, $visibleIds, true);
@@ -268,12 +276,12 @@ class TodoSectionRegistry
         return is_array($order) ? array_values(array_filter($order, 'is_string')) : [];
     }
 
-    private function normalizeOrder(array $requested, array $available): array
+    private function normalizeOrder(array $requested, array $available, array $saved): array
     {
         $order = [];
         foreach ($requested as $id) if (is_string($id) && in_array($id, $available, true) && ! in_array($id, $order, true)) $order[] = $id;
         foreach ($available as $id) if (! in_array($id, $order, true)) $order[] = $id;
-        return $order;
+        return TodoLayoutOrder::restoreUnavailable($order, $saved, array_fill_keys($available, true), self::isProviderSectionId(...));
     }
 
     private function readSavedOrder(): array

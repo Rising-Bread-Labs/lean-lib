@@ -342,10 +342,15 @@ class TodoTabRegistry
         if ($tabs === null || ! $discovery->sections(null, ['projectId' => 0])['complete']) return false;
         $fields = app(TodoFieldRegistry::class)->fields(null, $discovery);
         $key = $projectId && $projectId > 0 ? self::projectLayoutKeys($projectId)['widgets'] : self::WIDGET_SETTING;
-        return $this->settings->saveSetting($key, $this->planTabWidgets($widgets, $tabs, $fields));
+        return $this->settings->saveSetting($key, $this->normalizeTabWidgets($widgets, $tabs, $fields, $projectId));
     }
 
     public function planTabWidgets(array $widgets, array $tabs, array $fields): string
+    {
+        return $this->normalizeTabWidgets($widgets, $tabs, $fields, null);
+    }
+
+    private function normalizeTabWidgets(array $widgets, array $tabs, array $fields, ?int $projectId): string
     {
         $tabs = array_column($tabs, 'id');
         $normalized = [];
@@ -362,6 +367,11 @@ class TodoTabRegistry
                 $normalized[$tabId][] = $id;
                 $placed[$id] = true;
             }
+        }
+        $savedDetails = $this->getTabWidgets($projectId)['ticketdetails'] ?? null;
+        if (in_array('ticketdetails', $tabs, true) && is_array($savedDetails)) {
+            $details = TodoLayoutOrder::restoreUnavailable($normalized['ticketdetails'] ?? [], $savedDetails, $fields, TodoSectionRegistry::isProviderSectionId(...));
+            if ($details !== []) $normalized['ticketdetails'] = $details;
         }
         if ($activeTab !== null && in_array($activeTab, $tabs, true)) $normalized['activeTab'] = $activeTab;
         return json_encode($normalized, JSON_THROW_ON_ERROR);
