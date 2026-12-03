@@ -11,6 +11,7 @@ use Leantime\Plugins\LeanLib\Services\SettingsPage;
 use Leantime\Plugins\LeanLib\Services\SettingsPageBlock;
 
 $settingsFragment = SettingsPage::forPlugin('MyPlugin')
+    ->footer(false)
     ->insert(
         SettingsPageBlock::title('Connection'),
         SettingsPageBlock::url('endpoint', 'API endpoint', ['help' => 'The provider validates and saves this value.']),
@@ -26,29 +27,37 @@ $this->tpl->assign('settingsContent', $settingsFragment);
 return $this->tpl->display('myplugin.settings');
 ```
 
-The shared builder reads the page title, description, authors and their optional emails, version, license, homepage, source, support URL, and funding URL from the provider's installed `composer.json`. Put one Composer author object per person; each object can include an email and profile homepage. The Library renders metadata in its standard visual header: compact version, folder, license, author, and website pills, with Source, Support, and Contribute links aligned at the top right when those URLs exist. Website links display a short host label instead of a long raw URL. Missing links are simply omitted. Providers can override metadata values with `->metadata([...])`; the supported keys are `title`, `description`, `version`, `authors`, `license`, `homepage`, `sourceUrl`, `supportUrl`, and `contributionsUrl`. Values only are accepted: the Library controls markup, labels, and styling. Existing `->sourceUrl(...)`, `->supportUrl(...)`, and `->contributionsUrl(...)` calls remain supported as data-only convenience methods. The structured `metadata()` method is available from lean-lib package 0.27.0 and is additive to SettingsPage API v3; providers using it should require that package version. Every page that uses the shared footer calls `->footer(bool $autosave, string $submitLabel = 'Save')`: `true` renders the autosave status slot and `false` renders a submit button. The page/provider still owns its autosave implementation and persistence. The Library metadata refresh action uses `->footerAction(label, endpoint, csrfToken)` and shares the footer's divider and layout. The builder returns a Blade-rendered section, not a full page, form, or route. The provider places it in its own view, wraps it in its own form (with its own CSRF token), validates the submission, and saves settings. Standard blocks include section headings/descriptions, alerts, checkboxes, text/URL/number fields, selects, secrets, and actions. A secret value is never rendered; pass `<fieldId>Configured` as a boolean to show a saved-key placeholder. `custom` accepts a trusted provider callback and is for provider code only, never user-authored templates or HTML.
+The shared builder reads the page title, description, authors and their optional emails, version, license, homepage, source, support URL, and funding URL from the provider's installed `composer.json`. Put one Composer author object per person; each object can include an email and profile homepage. The Library renders metadata in its standard visual header: compact version, folder, license, author, and website pills, with Source, Support, and Contribute links aligned at the top right when those URLs exist. Website links display a short host label instead of a long raw URL. Missing links are simply omitted. Providers can override metadata values with `->metadata([...])`; the supported keys are `title`, `description`, `version`, `authors`, `license`, `homepage`, `sourceUrl`, `supportUrl`, and `contributionsUrl`. Values only are accepted: the Library controls markup, labels, and styling. Existing `->sourceUrl(...)`, `->supportUrl(...)`, and `->contributionsUrl(...)` calls remain supported as data-only convenience methods. Every page that uses the shared footer calls `->footer(bool $autosave, string $submitLabel = 'Save')`: `true` renders the autosave status slot and `false` renders a submit button. The page/provider still owns its autosave implementation and persistence. The Library metadata refresh action uses `->footerAction(label, endpoint, csrfToken)` and shares the footer's divider and layout. The builder returns a Blade-rendered section, not a full page, form, or route. Wrap the fragment in the provider's form with a CSRF token. The provider's write route verifies the token, authorizes the action, validates the submission, and saves settings. Standard blocks include section headings/descriptions, alerts, checkboxes, text/URL/number fields, selects, secrets, and actions. A secret value is never rendered; pass `<fieldId>Configured` as a boolean to show a saved-key placeholder. `custom` accepts a trusted provider callback and is for provider code only, never user-authored templates or HTML.
 
 The Library autoloader must be available for the route that invokes this class. This is a runtime dependency for the settings route. Do not call it from `register.php` or assume plugin filesystem adjacency makes classes available.
 
 ## Project Settings → Integrations panels
 
-The Library wraps each contributed panel in the standard title, optional description, divider, content, and spacing. A provider returns only its identity and rendered view:
+Register a panel with a stable ID, a label, and a view or render callback. LeanLib supplies the outer panel.
 
 ```php
-$panels[] = [
-    'id' => 'myplugin',
-    'label' => 'My Plugin',
-    'description' => 'Configure this project connection.',
-    'view' => 'myplugin::project-settings',
-    'data' => static fn (int $projectId): array => ['projectId' => $projectId],
-];
+use Leantime\Core\Events\EventDispatcher;
+
+EventDispatcher::add_filter_listener(
+    'leantime.plugins.leantimelib.project.integrations.panels',
+    static function (array $panels): array {
+        $panels[] = [
+            'id' => 'myplugin',
+            'label' => 'My Plugin',
+            'description' => 'Configure this project connection.',
+            'view' => 'myplugin::project-settings',
+            'data' => static fn (int $projectId): array => ['projectId' => $projectId],
+        ];
+        return $panels;
+    }
+);
 ```
 
 The `data` callback is optional when a view needs no project-specific data. The provider supplies the view and its data; the Library owns the shared outer layout, project ordering, and override UI. A trusted `render` callback remains available for unusual panels. Multiple panels are supported; use stable provider-prefixed IDs to avoid collisions. Keep project repository settings and validation in the provider panel. The Library does not determine whether a provider allows one or multiple repository connections.
 
 ## User account → Connected accounts
 
-Available in lean-lib 0.22.0, providers may contribute the signed-in user's connection panel to the self-service account page through `leantime.plugins.leantimelib.user.integrations.accounts`. The Library adds a **Connected accounts** tab only when at least one valid contribution exists and wraps each contribution in a shared section. This additive hook does not require a data migration. The Library does not keep connection state or implement provider actions.
+Providers may contribute the signed-in user's connection panel to the self-service account page through `leantime.plugins.leantimelib.user.integrations.accounts`. The Library adds a **Connected accounts** tab only when at least one valid contribution exists and wraps each contribution in a shared section. The Library does not keep connection state or implement provider actions.
 
 ```php
 use Leantime\Core\Events\EventDispatcher;
@@ -100,7 +109,7 @@ Each entry must declare `apiVersion: 1`, the exact Leantime plugin folder ID in 
 
 ## GUI customization surfaces
 
-The Library settings page discovers editable surfaces from the `plugins.leantimelib.gui.surfaces` filter. To-do modal, Project Settings → Integrations, and Company Settings are registered by the Library itself. A provider contributes an editor when it has a real settings preview/editor and apply path:
+The Library settings page discovers editable surfaces from the `leantime.plugins.leantimelib.gui.surfaces` filter. To-do modal, Project Settings → Integrations, and Company Settings are registered by the Library itself. A provider contributes an editor when it has a real settings preview/editor and apply path:
 
 ```php
 use Leantime\Core\Events\EventDispatcher;
@@ -117,24 +126,26 @@ EventDispatcher::add_filter_listener(
             'order' => 100,
             'overrideCapabilities' => ['order'],
             'provider' => 'My Plugin',
-            'renderEditor' => static fn (array $context): string => view('plugins.myplugin.gui-editor', $context)->render(),
+            'renderEditor' => static fn (array $context): string => view('myplugin::gui-editor', $context)->render(),
         ];
         return $surfaces;
     }
 );
 ```
 
-Surface IDs must be stable and unique. `overrideCapabilities` may include `order`, `visibility`, and/or `content`; only declare controls the provider can actually apply. The editor callback receives a context array and returns a trusted Blade-rendered fragment, without a nested `<form>`. In the Library page, the context is empty; in Project Settings → Integrations it includes `projectId` and `canEdit`. A surface that supports project overrides must render the project-specific controls when `projectId` is present, and reset those controls to the current instance default. Its save endpoint remains provider-owned. Invalid or unsupported contributions are logged and skipped without taking down other surfaces.
+Surface IDs must be stable and unique. `overrideCapabilities` may include `order`, `visibility`, and/or `content`; only declare controls the provider can actually apply. The editor callback receives a context array and returns a trusted Blade-rendered fragment, without a nested `<form>`. LeanLib settings passes `scope: 'instance'`. Project Settings → Integrations passes `projectId` and `canEdit`. The provider applies its own override rules and saves them. A surface that supports project overrides must render the project-specific controls when `projectId` is present, and reset those controls to the current instance default. Its save endpoint remains provider-owned. Invalid or unsupported contributions are logged and skipped without taking down other surfaces.
 
 For data-driven layout editors, model tabs, widgets, regions, and placement constraints independently. Tabs are named containers whose visible content panels share the selected tab state. Widgets with `placement: 'any'` may move between any compatible tab and region; widgets with a required region or container type, such as sidebar dropdowns, remain restricted to that region. Parked widgets use one shared pool across tabs, but retain their declared constraints and preferred destination so restoring them returns to a valid location. Generic containers should not acquire tab-specific identity unless their behavior requires it. All IDs and placement values are provider-owned stable metadata; user-authored HTML/templates are never executed.
 
-Providers may contribute Company Settings content blocks through `plugins.leantimelib.gui.companySettings.widgets`. Each definition has a stable ID, label, required home `region`, an optional default `tab`, a `placement` value (`any` or `region`), and either a trusted `render` callback or a generic template (`content`, `notice`, or `link`) with a `data` callback. Company Settings uses deliberate tab definitions based on Leantime 3.10.0: Details exposes `content` and `sidebar`; API Keys and Integrations expose `content`. The home region must exist on the chosen tab; unsupported region names are skipped and logged. `placement: 'any'` permits movement among regions that actually exist on the destination tab; `placement: 'region'` keeps the widget in its declared region. Parked widgets are a shared pool, separate from active destination regions, and retain the last valid destination. The Library stores order and placement only; provider code remains responsible for the content and behavior. Callbacks receive a stable `widgetId`, not the current tab, so their content remains tab-agnostic as the widget moves. Provider callbacks are trusted plugin code; no user-authored PHP, Blade, JavaScript, or HTML is executed. Company Settings tab definitions come from Leantime 3.10.0 and are not user-created by this editor. Its editor is generated from this explicit page definition, rather than attempting to infer semantic regions from arbitrary Blade/DOM output. A genuinely new semantic region needs an explicit surface adapter that maps it to a real page destination.
+Providers may contribute Company Settings content blocks through `leantime.plugins.leantimelib.gui.companySettings.widgets`. Each definition has a stable ID, label, required home `region`, an optional default `tab`, a `placement` value (`any` or `region`), and either a trusted `render` callback or a generic template (`content`, `notice`, or `link`) with a `data` callback. Company Settings uses deliberate tab definitions based on Leantime 3.10.0: Details exposes `content` and `sidebar`; API Keys and Integrations expose `content`. The home region must exist on the chosen tab; unsupported region names are skipped and logged. `placement: 'any'` permits movement among regions that actually exist on the destination tab; `placement: 'region'` keeps the widget in its declared region. Parked widgets are a shared pool, separate from active destination regions, and retain the last valid destination. The Library stores order and placement only; provider code remains responsible for the content and behavior. Callbacks receive a stable `widgetId`, not the current tab, so their content remains tab-agnostic as the widget moves. Provider callbacks are trusted plugin code; no user-authored PHP, Blade, JavaScript, or HTML is executed. Company Settings tab definitions come from Leantime 3.10.0 and are not user-created by this editor. Its editor is generated from this explicit page definition, rather than attempting to infer semantic regions from arbitrary Blade/DOM output. A genuinely new semantic region needs an explicit surface adapter that maps it to a real page destination.
 
-Providers may also contribute tab-agnostic content widgets to the To-do modal through `plugins.leantimelib.gui.todo.widgets`:
+Providers may also contribute tab-agnostic content widgets to the To-do modal through `leantime.plugins.leantimelib.gui.todo.widgets`.
 
 ```php
+use Leantime\Core\Events\EventDispatcher;
+
 EventDispatcher::add_filter_listener(
-    'plugins.leantimelib.gui.todo.widgets',
+    'leantime.plugins.leantimelib.gui.todo.widgets',
     static function (array $widgets): array {
         $widgets[] = [
             'id' => 'myplugin.status',
