@@ -23,6 +23,7 @@ use Leantime\Plugins\LeanLib\Services\SettingsPage;
 use Leantime\Plugins\LeanLib\Services\SettingsPageBlock;
 use Leantime\Plugins\LeanLib\Services\PluginPreflight;
 use Leantime\Plugins\LeanLib\Services\PluginManagerLocation;
+use Leantime\Plugins\LeanLib\Services\PluginManagerViewData;
 use Throwable;
 
 class Settings extends Controller
@@ -360,17 +361,8 @@ class Settings extends Controller
     #[RequiresPermission(PluginsPermissions::MANAGE, global: true)]
     public function integrations(): mixed
     {
-        $plugins = app(PluginService::class);
-        $installed = $plugins->getAllPlugins();
-        $installed = is_array($installed) ? $installed : [];
-        $preflight = app(PluginPreflight::class);
-        $discovered = $preflight->discover($plugins, $installed);
-        $content = view()->file(__DIR__.'/../Templates/integrations.blade.php', [
-            'managerStandalone' => true,
-            'installedPlugins' => $installed,
-            'newPlugins' => $discovered,
-            'pluginPreflight' => $preflight->checksForDisabled($installed),
-        ])->render();
+        $data = app(PluginManagerViewData::class)->build(request()->query('libraryPlugin'), true);
+        $content = view()->file(__DIR__.'/../Templates/integrations.blade.php', $data)->render();
         $this->tpl->assign('settingsContent', $content);
         return $this->tpl->display('leanlib.integrations-page');
     }

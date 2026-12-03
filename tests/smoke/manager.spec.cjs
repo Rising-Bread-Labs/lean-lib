@@ -61,8 +61,8 @@ async function login(page, email = admin) {
     await expect(page).not.toHaveURL(/\/auth\/login(?:\?|$)/);
 }
 
-async function selected(page, folder) {
-    await expect(page).toHaveURL((url) => url.searchParams.get('libraryPlugin') === folder && url.hash === '#integrations');
+async function selected(page, folder, hash = '#integrations') {
+    await expect(page).toHaveURL((url) => url.searchParams.get('libraryPlugin') === folder && url.hash === hash);
     await expect(page.locator(manager + ' a[aria-current=page]')).toHaveCount(1);
     await expect(page.locator(manager + ' a[aria-current=page]')).toContainText(names[folder]);
     await expect(page.locator(detail).getByRole('heading', { name: names[folder], exact: true })).toBeVisible();
@@ -123,6 +123,20 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
         await expect(page.locator('[data-gui-surface-selector]')).toBeVisible();
         await expect(page.getByRole('button', { name: 'Refresh metadata', exact: true }))
             .toHaveAttribute('data-endpoint', /\/LeanLib\/plugins\/check-for-updates$/);
+    });
+
+    await test.step('retain the same selection and controls on the standalone manager', async () => {
+        for (const [url, hash, action] of [
+            [selection('LeanLib'), '#integrations', /\/LeanLib\/integrations\/action$/],
+            ['/LeanLib/integrations?libraryPlugin=LeanLib', '', /\/LeanLib\/integrations\/action\?returnTo=standalone$/],
+        ]) {
+            await page.goto(url);
+            await selected(page, 'LeanLib', hash);
+            const stack = page.locator(detail);
+            await expect(stack.locator('[data-plugin-manager-content=LeanLib]')).toHaveCount(1);
+            const disableForm = stack.locator('form').filter({ has: page.getByRole('button', { name: 'Disable', exact: true }) });
+            await expect(disableForm).toHaveAttribute('action', action);
+        }
     });
 
     await test.step('check direct links, reload, keyboard selection, Back and Forward', async () => {
