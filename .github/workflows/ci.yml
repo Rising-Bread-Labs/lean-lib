@@ -5,6 +5,10 @@ on:
   push:
     branches: [master]
 
+concurrency:
+  group: leanlib-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -36,11 +40,31 @@ jobs:
         working-directory: tests/smoke
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Check whether changes are documentation only
+        id: scope
+        working-directory: .
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.after }}
+          PUSH_CREATED: ${{ toJSON(github.event.created) }}
+          PUSH_FORCED: ${{ toJSON(github.event.forced) }}
+        run: |
+          if bash .github/scripts/docs-only.sh "$GITHUB_EVENT_NAME" "$BASE_SHA" "$HEAD_SHA" "$PUSH_CREATED" "$PUSH_FORCED"; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            echo "Documentation-only change. Browser setup and tests skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: tests/smoke/package-lock.json
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+        if: steps.scope.outputs.docs_only != 'true'
+      - run: npx playwright install --with-deps --only-shell chromium
+        if: steps.scope.outputs.docs_only != 'true'
       - run: ./run.sh
+        if: steps.scope.outputs.docs_only != 'true'
