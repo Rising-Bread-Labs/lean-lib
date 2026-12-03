@@ -98,6 +98,8 @@ EventDispatcher::add_filter_listener(
 
 Each entry must declare `apiVersion: 1`, the exact Leantime plugin folder ID in `pluginId`, and a trusted `render` callback returning an HTML string. The callback receives only `['pluginId' => <selected folder ID>, 'scope' => 'plugin-manager']`; it runs only when that enabled plugin is selected, on the globally permission-protected manager page. The Library renders the first valid contribution for that plugin ID and logs/skips duplicates or invalid definitions. Callback output is trusted plugin HTML and is not sanitized. Providers must escape untrusted data, and any form/action in the fragment must use a provider-owned endpoint, authorization check, validation, and CSRF protection. Keep contribution discovery declarative and inexpensive; load only the selected plugin's detail data inside its renderer. Plugins without this contribution continue to use their existing settings link when available.
 
+On Leantime 3.10.0, manager filters run in Leantime priority order. If a collection listener throws or returns a non-array value, the Library logs the failure and passes the previous contribution list to the next listener. If the selected renderer throws or returns an invalid value, the manager omits its fragment and keeps the metadata and controls available.
+
 ## GUI customization surfaces
 
 The Library settings page discovers editable surfaces from the `plugins.leantimelib.gui.surfaces` filter. To-do modal, Project Settings → Integrations, and Company Settings are registered by the Library itself. A provider contributes an editor when it has a real settings preview/editor and apply path:
