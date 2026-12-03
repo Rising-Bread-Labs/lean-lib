@@ -4,7 +4,7 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 shopt -s nullglob
 browser_tests=(../*.test.cjs)
-if (( ${#browser_tests[@]} > 0 )); then
+if [[ -z "${LEANLIB_SMOKE_UPGRADE_FROM:-}" ]] && (( ${#browser_tests[@]} > 0 )); then
     NODE_PATH="$PWD/node_modules" CHROMIUM_EXECUTABLE="${LEANLIB_CHROMIUM_EXECUTABLE:-}" \
         node --test "${browser_tests[@]}"
 fi
@@ -27,15 +27,27 @@ trap cleanup EXIT
 
 # Stage plugin packages before Leantime can cache its view namespaces.
 fixture_started=$SECONDS
-"${compose[@]}" create
-staged="$LEANLIB_SMOKE_OUTPUT/plugins"
-mkdir -p "$staged/LeanLib"
-cp -R ../../{Assets,Controllers,Services,Templates,dist,composer.json,register.php,routes.php} "$staged/LeanLib/"
-cp -R fixtures/{SmokeAbsent,SmokeRenderFailure,SmokeInvalid} "$staged/"
-web_id="$("${compose[@]}" ps --all --quiet web)"
-tar -C "$staged" --mode='a+rX' -cf - LeanLib SmokeAbsent SmokeRenderFailure SmokeInvalid |
-    docker cp - "$web_id:/var/www/html/app/Plugins"
-rm -rf -- "$staged"
+runtime=(Assets Controllers Services Templates dist composer.json register.php routes.php)
+if [[ -n "${LEANLIB_SMOKE_UPGRADE_FROM:-}" ]]; then
+    installed="$LEANLIB_SMOKE_OUTPUT/installed"
+    candidate="$LEANLIB_SMOKE_OUTPUT/candidate"
+    mkdir -p "$installed/LeanLib" "$candidate"
+    git -C ../.. archive "$LEANLIB_SMOKE_UPGRADE_FROM" "${runtime[@]}" | tar -xf - -C "$installed/LeanLib"
+    cp -R "${runtime[@]/#/../../}" "$candidate/"
+    chmod a+x "$LEANLIB_SMOKE_OUTPUT"
+    chmod -R a+rX "$installed" "$candidate"
+    compose+=(--file upgrade/compose.yaml)
+else
+    "${compose[@]}" create
+    staged="$LEANLIB_SMOKE_OUTPUT/plugins"
+    mkdir -p "$staged/LeanLib"
+    cp -R "${runtime[@]/#/../../}" "$staged/LeanLib/"
+    cp -R fixtures/{SmokeAbsent,SmokeRenderFailure,SmokeInvalid} "$staged/"
+    web_id="$("${compose[@]}" ps --all --quiet web)"
+    tar -C "$staged" --mode='a+rX' -cf - LeanLib SmokeAbsent SmokeRenderFailure SmokeInvalid |
+        docker cp - "$web_id:/var/www/html/app/Plugins"
+    rm -rf -- "$staged"
+fi
 
 "${compose[@]}" up --detach --wait --wait-timeout 120
 host_port="$("${compose[@]}" port gateway 8080)"
