@@ -231,4 +231,34 @@ test('authenticated plugin management and settings on Leantime 3.10.0', async ({
             await fallback.close();
         }
     });
+
+    await test.step('return to native pages after disabling or removing LeanLib', async () => {
+        const self = '/LeanLib/integrations?libraryPlugin=LeanLib';
+        await page.goto(self);
+        await page.locator(detail).getByRole('button', { name: 'Disable', exact: true }).click();
+        await expect(page).toHaveURL('/plugins/myapps');
+        await expect(page.getByRole('heading', { name: 'My Apps', exact: true })).toBeVisible();
+        expect(query("SELECT enabled FROM zp_plugins WHERE foldername = 'LeanLib'")).toBe('0');
+
+        leantime('plugin:enable', names.LeanLib);
+        query(
+            'INSERT INTO zp_role_permissions (roleId, permissionId) SELECT r.id, p.id ' +
+            "FROM zp_roles r CROSS JOIN zp_permissions p WHERE r.name = 'readonly' AND p.permissionKey = 'plugins.manage'",
+        );
+        leantime('cache:clear', 'installation');
+
+        const delegated = await browser.newContext({ baseURL });
+        await delegated.route('**/*', localRequestsOnly);
+        try {
+            const delegatedPage = await delegated.newPage();
+            await login(delegatedPage, readonly);
+            await delegatedPage.goto(self);
+            delegatedPage.once('dialog', (dialog) => dialog.accept());
+            await delegatedPage.locator(detail).getByRole('button', { name: 'Remove registration', exact: true }).click();
+            await expect(delegatedPage).toHaveURL('/dashboard/home');
+            expect(query("SELECT COUNT(*) FROM zp_plugins WHERE foldername = 'LeanLib'")).toBe('0');
+        } finally {
+            await delegated.close();
+        }
+    });
 });

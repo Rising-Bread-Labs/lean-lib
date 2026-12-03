@@ -414,8 +414,12 @@ class Settings extends Controller
             }
         }
 
+        $successfulAction = null;
         try {
             $result = $plugins->performPluginAction($action, $id);
+            if (($result[1] ?? null) === 'success') {
+                $successfulAction = $action;
+            }
             if (is_array($result) && isset($result[1]) && $result[1] === 'error') {
                 $this->tpl->setNotification((string) ($result[0] ?? 'The plugin action failed.'), 'error');
             } else {
@@ -432,13 +436,13 @@ class Settings extends Controller
             $this->tpl->setNotification('Leantime could not complete this plugin action. Check the application log.', 'error');
         }
 
-        return $this->managerRedirect($folder);
+        return $this->managerRedirect($folder, $successfulAction);
     }
 
-    private function managerRedirect(string $folder): mixed
+    private function managerRedirect(string $folder, ?string $successfulAction = null): mixed
     {
         $standalone = request()->query('returnTo') === 'standalone';
 
-        return Frontcontroller::redirect(PluginManagerLocation::page($standalone, $folder));
+        return Frontcontroller::redirect(PluginManagerLocation::afterAction($standalone, $folder, $successfulAction));
     }
 }
