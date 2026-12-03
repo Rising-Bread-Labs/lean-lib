@@ -3,7 +3,6 @@
 namespace Leantime\Plugins\LeanLib\Services;
 
 use Illuminate\Support\Facades\Log;
-use Leantime\Core\Events\EventDispatcher;
 use Leantime\Domain\Plugins\Permissions\PluginsPermissions;
 use Leantime\Domain\Plugins\Services\Plugins as PluginService;
 
@@ -33,8 +32,7 @@ class CompanySettingsEditor
     {
         if ($this->cachedWidgetDefinitions !== null) return $this->cachedWidgetDefinitions;
         $widgets = self::WIDGETS;
-        $contributions = EventDispatcher::dispatch_filter('plugins.leantimelib.gui.companySettings.widgets', [], [], 'leantime');
-        if (!is_array($contributions)) return $this->cachedWidgetDefinitions = $widgets;
+        $contributions = ProviderContributionCollector::collect('plugins.leantimelib.gui.companySettings.widgets');
         foreach ($contributions as $widget) {
             if (!is_array($widget) || !is_string($widget['id'] ?? null) || !preg_match('/^[a-zA-Z][a-zA-Z0-9_.-]{0,119}$/', $widget['id'])
                 || isset($widgets[$widget['id']]) || !is_string($widget['label'] ?? null) || trim($widget['label']) === ''
