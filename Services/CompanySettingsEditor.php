@@ -4,7 +4,6 @@ namespace Leantime\Plugins\LeanLib\Services;
 
 use Illuminate\Support\Facades\Log;
 use Leantime\Domain\Plugins\Permissions\PluginsPermissions;
-use Leantime\Domain\Plugins\Services\Plugins as PluginService;
 
 /** Declarative editor model for the Leantime 3.10.0 company settings tabs. */
 class CompanySettingsEditor
@@ -174,16 +173,8 @@ class CompanySettingsEditor
         }
 
         try {
-            $plugins = app(PluginService::class);
-            $installed = $plugins->getAllPlugins();
-            $installed = is_array($installed) ? $installed : [];
-            $preflight = app(PluginPreflight::class);
-            $content = view()->file(__DIR__.'/../Templates/integrations.blade.php', [
-                'managerStandalone' => $standalone,
-                'installedPlugins' => $installed,
-                'newPlugins' => $preflight->discover($plugins, $installed),
-                'pluginPreflight' => $preflight->checksForDisabled($installed),
-            ])->render();
+            $data = app(PluginManagerViewData::class)->build(request()->query('libraryPlugin'), $standalone);
+            $content = view()->file(__DIR__.'/../Templates/integrations.blade.php', $data)->render();
             return '<div data-company-live-widget="company.integrations">'.$content.'</div>';
         } catch (\Throwable $exception) {
             Log::error('Leantime Library integrations widget failed to render.', [

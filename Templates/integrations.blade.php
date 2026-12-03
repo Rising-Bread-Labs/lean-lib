@@ -1,58 +1,5 @@
 @php
-    $managerStandalone = $managerStandalone ?? false;
     $managerActionUrl = rtrim(BASE_URL, '/').'/LeanLib/integrations/action'.($managerStandalone ? '?returnTo=standalone' : '');
-    $installedPlugins = is_array($installedPlugins ?? null) ? $installedPlugins : [];
-    $newPlugins = is_array($newPlugins ?? null) ? $newPlugins : [];
-    $managerEntries = [];
-
-    foreach ($installedPlugins as $plugin) {
-        if (!is_object($plugin) || !is_string($plugin->foldername ?? null)) continue;
-        $managerEntries[] = ['plugin' => $plugin, 'state' => 'installed'];
-    }
-    foreach ($newPlugins as $plugin) {
-        if (!is_object($plugin) || !is_string($plugin->foldername ?? null)) continue;
-        $managerEntries[] = ['plugin' => $plugin, 'state' => !empty($plugin->preflightValid) ? 'available' : 'invalid'];
-    }
-    usort($managerEntries, static fn (array $a, array $b): int => strcasecmp((string) ($a['plugin']->name ?? $a['plugin']->foldername), (string) ($b['plugin']->name ?? $b['plugin']->foldername)));
-
-    $selectedFolder = request()->query('libraryPlugin');
-    $selectedEntry = null;
-    foreach ($managerEntries as $entry) {
-        if (is_string($selectedFolder) && hash_equals($entry['plugin']->foldername, $selectedFolder)) {
-            $selectedEntry = $entry;
-            break;
-        }
-    }
-    if ($selectedEntry === null && $managerEntries !== []) $selectedEntry = $managerEntries[0];
-
-    $pluginSettingsUrl = null;
-    $selectedPlugin = $selectedEntry['plugin'] ?? null;
-    if ($selectedEntry !== null && $selectedEntry['state'] === 'installed'
-        && !empty($selectedPlugin->enabled)
-        && preg_match('/^[a-zA-Z0-9_.-]{1,100}$/', $selectedPlugin->foldername)) {
-        $pluginFolder = $selectedPlugin->foldername;
-        $pluginRoot = realpath(ROOT.'/../app/Plugins');
-        $settingsFile = $pluginRoot !== false
-            ? realpath($pluginRoot.DIRECTORY_SEPARATOR.$pluginFolder.DIRECTORY_SEPARATOR.'Controllers'.DIRECTORY_SEPARATOR.'Settings.php')
-            : false;
-        if ($settingsFile !== false && str_starts_with($settingsFile, $pluginRoot.DIRECTORY_SEPARATOR)) {
-            $pluginSettingsUrl = rtrim(BASE_URL, '/').'/'.rawurlencode($pluginFolder).'/settings';
-        }
-    }
-
-    $pluginMetadataHtml = '';
-    if ($selectedPlugin !== null) {
-        $metadataRenderer = app(\Leantime\Plugins\LeanLib\Services\PluginMetadataRenderer::class);
-        $pluginMetadataHtml = $metadataRenderer->render($metadataRenderer->fromManagerPlugin($selectedPlugin));
-    }
-
-    $pluginManagerContent = null;
-    if ($selectedEntry !== null && $selectedEntry['state'] === 'installed'
-        && !empty($selectedPlugin->enabled)
-        && is_string($selectedPlugin->foldername ?? null)) {
-        $pluginManagerContent = app(\Leantime\Plugins\LeanLib\Services\PluginManagerRegistry::class)
-            ->renderSettings($selectedPlugin->foldername);
-    }
 @endphp
 
 <section class="lt-library-manager" data-library-manager>
@@ -113,10 +60,6 @@
                 @php
                     $plugin = $selectedEntry['plugin'];
                     $description = is_string($plugin->description ?? null) ? trim($plugin->description) : '';
-                    $pluginId = isset($plugin->id) ? (string) $plugin->id : '';
-                    $metadataCheck = $selectedEntry['state'] === 'invalid'
-                        ? ['valid' => false, 'errors' => is_array($plugin->preflightErrors ?? null) ? $plugin->preflightErrors : []]
-                        : ($pluginPreflight[$pluginId] ?? ['valid' => true, 'errors' => []]);
                 @endphp
                 <div class="lt-library-manager__detail-top">
                     <span class="lt-library-manager__detail-icon" aria-hidden="true"><i class="fa-solid fa-puzzle-piece"></i></span>
