@@ -55,9 +55,9 @@ namespace {
     use Illuminate\Support\Facades\Log;
     use Leantime\Core\Db\Db;
     use Leantime\Domain\Setting\Services\SettingCache;
-    use Leantime\Plugins\LeanLib\Services\ProjectTodoSettingsBatch;
+    use Leantime\Plugins\LeanLib\Services\TodoSettingsBatch;
 
-    require __DIR__.'/../Services/ProjectTodoSettingsBatch.php';
+    require __DIR__.'/../Services/TodoSettingsBatch.php';
 
     function expectSame(mixed $expected, mixed $actual, string $message): void
     {
@@ -160,7 +160,7 @@ namespace {
     $changes = [$tabs => '{"visible":["ticketdetails"]}', $fields => '[]', $widgets => null];
     $database = new ProjectSettingsConnection($original);
     $cache = new SettingCache($original + [$fields => false], $database);
-    $batch = new ProjectTodoSettingsBatch(new Db($database), $cache);
+    $batch = new TodoSettingsBatch(new Db($database), $cache);
 
     $database->failDelete = true;
     expectSame(false, $batch->persist($changes), 'A rejected delete fails the entire batch.');

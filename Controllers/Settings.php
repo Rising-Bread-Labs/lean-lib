@@ -15,6 +15,9 @@ use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoProviderDiscovery;
 use Leantime\Plugins\LeanLib\Services\TodoSidebarSectionRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoTabRegistry;
+use Leantime\Plugins\LeanLib\Services\TodoSettingsBatch;
+use Leantime\Plugins\LeanLib\Services\TodoWidgetRegistry;
+use Leantime\Plugins\LeanLib\Services\ProjectIntegrationRegistry;
 use Leantime\Plugins\LeanLib\Services\GuiSurfaceRegistry;
 use Leantime\Plugins\LeanLib\Services\SettingsPage;
 use Leantime\Plugins\LeanLib\Services\SettingsPageBlock;
@@ -132,83 +135,97 @@ class Settings extends Controller
         }
 
         $resetLayout = filter_var($validated['resetLayout'] ?? false, FILTER_VALIDATE_BOOLEAN);
-        $enabledTabs = $validated['tabEnabled'] ?? [];
-        if ($resetLayout) {
-            $this->registry->resetLayout();
-            $this->sidebarSectionRegistry->resetDefinitions();
-            $this->fieldRegistry->resetLayout();
-            if ($wantsJson) return response()->json(['saved' => true, 'reset' => true]);
-            $this->tpl->setNotification('To-do layout reset to defaults.', 'success');
-
-            return Frontcontroller::redirect(BASE_URL.'/LeanLib/settings');
-        }
-
         $discovery = new TodoProviderDiscovery();
-        if (! $discovery->canSaveLayout()) {
+        if (! $resetLayout && ! $discovery->canSaveLayout()) {
             $message = 'To-do providers could not be loaded. Try again before saving the layout.';
             if ($wantsJson) return response()->json(['error' => $message], 503);
             $this->assignPageData($message);
+
             return $this->tpl->display('leanlib.settings');
         }
-        if ($enabledTabs === [] && ! $this->registry->canSaveEnabled([], $discovery)) {
-            if ($wantsJson) return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
-            $this->assignPageData('Keep at least one To-do tab visible.');
+        if (! $resetLayout && ($validated['tabEnabled'] ?? []) === [] && ! $this->registry->canSaveEnabled([], $discovery)) {
+            $message = 'Keep at least one To-do tab visible.';
+            if ($wantsJson) return response()->json(['error' => $message], 422);
+            $this->assignPageData($message);
+
             return $this->tpl->display('leanlib.settings');
         }
 
-        $order = $validated['tabOrder'] ?? [];
-        $failureLogged = false;
         try {
-            $sidebarSectionsSaved = ! filter_var($validated['sidebarSectionsPresent'] ?? false, FILTER_VALIDATE_BOOLEAN)
-                || $this->sidebarSectionRegistry->saveDefinitions($validated['sidebarSections'] ?? []);
-            $tabsSaved = is_array($order) && $this->registry->saveOrder($order, $discovery);
-            $tabsEnabledSaved = $this->registry->saveEnabled($enabledTabs, $discovery);
-            $fieldLayoutSaved = $this->fieldRegistry->saveLayout([
-                'main' => $validated['fieldLayout']['main'] ?? [],
-                'auxiliary' => $validated['fieldLayout']['auxiliary'] ?? [],
-                'sidebar' => $validated['fieldLayout']['sidebar'] ?? [],
-                'hidden' => $validated['fieldLayout']['parked'] ?? [],
-                'groups' => $validated['fieldLayout']['groups'] ?? [],
-            ], null, $discovery);
-            $tabWidgets = $validated['tabWidgets'] ?? [];
-            if (isset($validated['tabWidgetsActive'])) $tabWidgets['activeTab'] = $validated['tabWidgetsActive'];
-            $tabWidgetsSaved = $this->registry->saveTabWidgets($tabWidgets, null, $discovery);
-            $todoContentWidgets = $validated['todoContentWidgets'] ?? [];
-            $todoContentWidgetsSaved = app(\Leantime\Plugins\LeanLib\Services\TodoWidgetRegistry::class)->saveLayout(
-                $todoContentWidgets['regions'] ?? [],
-                $todoContentWidgets['parked'] ?? [],
-                null,
-                $todoContentWidgets['parkedTargets'] ?? [],
-                $discovery
-            );
-            $fastOnboarding = filter_var($validated['fastOnboarding'] ?? false, FILTER_VALIDATE_BOOLEAN);
-            $fastOnboardingSaved = $this->settings->saveSetting('leantimelib.ui.fastOnboarding', $fastOnboarding ? '1' : '0');
-            $projectIntegrationOrderSaved = ! array_key_exists('projectIntegrationOrder', $validated)
-                || app(\Leantime\Plugins\LeanLib\Services\ProjectIntegrationRegistry::class)
-                    ->saveGlobalOrder($validated['projectIntegrationOrder']);
-            $saved = $sidebarSectionsSaved && $tabsSaved && $tabsEnabledSaved && $fieldLayoutSaved && $tabWidgetsSaved && $todoContentWidgetsSaved && $fastOnboardingSaved && $projectIntegrationOrderSaved;
-        } catch (\Throwable $exception) {
-            Log::error('Leantime Library could not save the To-do layout order.', [
+            $changes = $resetLayout ? $this->planTodoReset() : $this->planTodoSave($validated, $discovery);
+            if ($changes === false) Log::error('Leantime Library could not prepare the instance To-do settings.');
+            $saved = $changes !== false && app(TodoSettingsBatch::class)->persist($changes);
+        } catch (Throwable $exception) {
+            Log::error('Leantime Library could not prepare the instance To-do settings.', [
                 'exception_class' => $exception::class,
-                'exception_code' => (int) $exception->getCode(),
                 'exception_file' => basename($exception->getFile()),
                 'exception_line' => $exception->getLine(),
             ]);
             $saved = false;
-            $failureLogged = true;
         }
         if (! $saved) {
-            if (! $failureLogged) Log::error('Leantime Library To-do layout order could not be persisted.');
-            if ($wantsJson) return response()->json(['error' => 'The Library settings could not be saved.'], 500);
-            $this->assignPageData('The Library settings could not be saved.');
+            $message = 'The Library settings could not be saved.';
+            if ($wantsJson) return response()->json(['error' => $message], 500);
+            $this->assignPageData($message);
 
             return $this->tpl->display('leanlib.settings');
         }
 
-        if ($wantsJson) return response()->json(['saved' => true]);
-        $this->tpl->setNotification('Library settings saved.', 'success');
+        if ($wantsJson) return response()->json($resetLayout ? ['saved' => true, 'reset' => true] : ['saved' => true]);
+        $this->tpl->setNotification($resetLayout ? 'To-do layout reset to defaults.' : 'Library settings saved.', 'success');
 
         return Frontcontroller::redirect(BASE_URL.'/LeanLib/settings');
+    }
+
+    private function planTodoReset(): array
+    {
+        return array_fill_keys([
+            ...array_values(TodoTabRegistry::instanceLayoutKeys()),
+            TodoWidgetRegistry::INSTANCE_LAYOUT_KEY,
+            TodoSidebarSectionRegistry::INSTANCE_LAYOUT_KEY,
+            TodoFieldRegistry::INSTANCE_LAYOUT_KEY,
+            ...array_values(TodoSectionRegistry::instanceLayoutKeys()),
+        ], null);
+    }
+
+    private function planTodoSave(array $input, TodoProviderDiscovery $discovery): array|false
+    {
+        $changes = [];
+        $sidebarDefinitions = null;
+        if (filter_var($input['sidebarSectionsPresent'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            $sidebar = $this->sidebarSectionRegistry->planDefinitions($input['sidebarSections'] ?? []);
+            if ($sidebar === false) return false;
+            $changes[TodoSidebarSectionRegistry::INSTANCE_LAYOUT_KEY] = $sidebar['value'];
+            $sidebarDefinitions = $sidebar['definitions'];
+        }
+
+        $tabs = $this->registry->planInstanceLayout($input['tabOrder'] ?? [], $input['tabEnabled'] ?? [], $discovery);
+        if ($tabs === false) return false;
+        $fields = $this->fieldRegistry->planInstanceLayout([
+            'main' => $input['fieldLayout']['main'] ?? [],
+            'auxiliary' => $input['fieldLayout']['auxiliary'] ?? [],
+            'sidebar' => $input['fieldLayout']['sidebar'] ?? [],
+            'hidden' => $input['fieldLayout']['parked'] ?? [],
+            'groups' => $input['fieldLayout']['groups'] ?? [],
+        ], $discovery, $sidebarDefinitions);
+        if ($fields === false) return false;
+
+        $tabWidgets = $input['tabWidgets'] ?? [];
+        if (isset($input['tabWidgetsActive'])) $tabWidgets['activeTab'] = $input['tabWidgetsActive'];
+        $widgets = $input['todoContentWidgets'] ?? [];
+        $contentWidgets = app(TodoWidgetRegistry::class)->planInstanceLayout(
+            $widgets['regions'] ?? [], $widgets['parked'] ?? [], $widgets['parkedTargets'] ?? [], $tabs['tabs'], $discovery
+        );
+        if ($contentWidgets === false) return false;
+
+        $changes += $tabs['changes'] + $fields['changes'];
+        $changes[TodoTabRegistry::instanceLayoutKeys()['widgets']] = $this->registry->planTabWidgets($tabWidgets, $tabs['tabs'], $fields['fields']);
+        $changes[TodoWidgetRegistry::INSTANCE_LAYOUT_KEY] = $contentWidgets;
+        $changes['leantimelib.ui.fastOnboarding'] = filter_var($input['fastOnboarding'] ?? false, FILTER_VALIDATE_BOOLEAN) ? '1' : '0';
+        if (array_key_exists('projectIntegrationOrder', $input)) {
+            $changes[ProjectIntegrationRegistry::INSTANCE_ORDER_KEY] = app(ProjectIntegrationRegistry::class)->planGlobalOrder($input['projectIntegrationOrder']);
+        }
+        return $changes;
     }
 
     private function assignPageData(?string $error = null): void

@@ -13,6 +13,7 @@ class TodoTabRegistry
 
     private const ORDER_SETTING = 'leantimelib.todo.detail.tabOrder';
     private const DISABLED_SETTING = 'leantimelib.todo.detail.disabledTabs';
+    private const WIDGET_SETTING = 'leantimelib.todo.detail.tabWidgets';
     private const PROJECT_LAYOUT_SUFFIX = '.leantimelib.todo.detail.tabLayout';
 
     public function __construct(private SettingService $settings) {}
@@ -91,7 +92,7 @@ class TodoTabRegistry
         return $this->resolveTabs($discovery->tabs()['entries'], null, true, $projectId, $layout);
     }
 
-    private function resolveTabs(array $tabs, mixed $ticket, bool $includeDisabled, ?int $projectId, ?array $projectLayout = null): array
+    private function resolveTabs(array $tabs, mixed $ticket, bool $includeDisabled, ?int $projectId, ?array $projectLayout = null, ?array $instanceLayout = null): array
     {
         $projectId ??= (int) (is_object($ticket) ? ($ticket->projectId ?? 0) : 0);
 
@@ -131,7 +132,7 @@ class TodoTabRegistry
         ], $normalized);
 
         $projectLayout ??= $projectId > 0 ? $this->readProjectLayout($projectId) : [];
-        $savedRanks = array_flip(is_array($projectLayout['order'] ?? null) ? $projectLayout['order'] : $this->readSavedOrder());
+        $savedRanks = array_flip(is_array($projectLayout['order'] ?? null) ? $projectLayout['order'] : ($instanceLayout['order'] ?? $this->readSavedOrder()));
         usort($normalized, static function (array $left, array $right) use ($savedRanks): int {
             $leftHasSavedRank = isset($savedRanks[$left['id']]);
             $rightHasSavedRank = isset($savedRanks[$right['id']]);
@@ -140,7 +141,7 @@ class TodoTabRegistry
             return ($left['order'] <=> $right['order']) ?: strcmp($left['id'], $right['id']);
         });
 
-        $disabled = $this->readDisabledIds();
+        $disabled = $instanceLayout['disabled'] ?? $this->readDisabledIds();
         $projectVisible = is_array($projectLayout['visible'] ?? null) ? $projectLayout['visible'] : null;
         foreach ($normalized as &$tab) {
             $tab['defaultEnabled'] = ! in_array($tab['id'], $disabled, true);
@@ -190,19 +191,45 @@ class TodoTabRegistry
         $enabled = $this->enabledSelection($enabledIds, $availableIds);
         if ($enabled === null) return false;
         if ($enabled === []) return true;
-        $disabledIds = array_values(array_unique(array_merge(
-            array_diff($this->readDisabledIds(), $availableIds),
-            array_diff($availableIds, $enabled),
-        )));
-        return $this->settings->saveSetting(self::DISABLED_SETTING, json_encode($disabledIds, JSON_THROW_ON_ERROR));
+        return $this->settings->saveSetting(self::DISABLED_SETTING, json_encode($this->disabledSelection($availableIds, $enabled), JSON_THROW_ON_ERROR));
     }
 
-    private function enabledSelection(array $requested, array $available): ?array
+    /** @return array{changes:array<string,string>,tabs:array}|false */
+    public function planInstanceLayout(array $requestedOrder, array $requestedEnabled, TodoProviderDiscovery $discovery): array|false
+    {
+        $current = $this->tabsForSave($discovery);
+        if ($current === null) return false;
+        $available = array_column($current, 'id');
+        $order = $this->normalizeOrder($requestedOrder, $available, $this->readSavedOrder());
+        $available = array_values(array_intersect($order, $available));
+        $enabled = $this->enabledSelection($requestedEnabled, $available, $order);
+        if ($enabled === null) return false;
+        $changes = [self::ORDER_SETTING => json_encode($order, JSON_THROW_ON_ERROR)];
+        $layout = ['order' => $order];
+        if ($enabled !== []) {
+            $layout['disabled'] = $this->disabledSelection($available, $enabled);
+            $changes[self::DISABLED_SETTING] = json_encode($layout['disabled'], JSON_THROW_ON_ERROR);
+        }
+        return [
+            'changes' => $changes,
+            'tabs' => $this->resolveTabs($discovery->tabs()['entries'], null, true, null, null, $layout),
+        ];
+    }
+
+    private function disabledSelection(array $available, array $enabled): array
+    {
+        return array_values(array_unique(array_merge(
+            array_diff($this->readDisabledIds(), $available),
+            array_diff($available, $enabled),
+        )));
+    }
+
+    private function enabledSelection(array $requested, array $available, ?array $order = null): ?array
     {
         $enabled = array_values(array_intersect($available, array_filter($requested, 'is_string')));
         if ($enabled !== []) return $enabled;
         $disabled = $this->readDisabledIds();
-        $savedVisible = array_diff($this->readSavedOrder(), $disabled);
+        $savedVisible = array_diff($order ?? $this->readSavedOrder(), $disabled);
         return $requested === [] && $this->isUnavailableSelection($savedVisible, $available)
             && array_diff($available, $disabled) === [] ? [] : null;
     }
@@ -284,10 +311,13 @@ class TodoTabRegistry
 
     public function resetLayout(): void
     {
-        $this->settings->deleteSetting(self::ORDER_SETTING);
-        $this->settings->deleteSetting(self::DISABLED_SETTING);
-        $this->settings->deleteSetting('leantimelib.todo.detail.tabWidgets');
+        foreach (self::instanceLayoutKeys() as $key) $this->settings->deleteSetting($key);
         app(TodoWidgetRegistry::class)->reset();
+    }
+
+    public static function instanceLayoutKeys(): array
+    {
+        return ['order' => self::ORDER_SETTING, 'disabled' => self::DISABLED_SETTING, 'widgets' => self::WIDGET_SETTING];
     }
 
     public function getTabWidgets(?int $projectId = null): array
@@ -299,7 +329,7 @@ class TodoTabRegistry
                 if (is_array($decoded)) return $decoded;
             }
         }
-        $value = $this->settings->getSetting('leantimelib.todo.detail.tabWidgets', '{}');
+        $value = $this->settings->getSetting(self::WIDGET_SETTING, '{}');
         if (!is_string($value)) return [];
         $decoded = json_decode($value, true);
         return is_array($decoded) ? $decoded : [];
@@ -310,8 +340,14 @@ class TodoTabRegistry
         $discovery ??= new TodoProviderDiscovery();
         $tabs = $this->tabsForSave($discovery);
         if ($tabs === null || ! $discovery->sections(null, ['projectId' => 0])['complete']) return false;
-        $tabs = array_column($tabs, 'id');
         $fields = app(TodoFieldRegistry::class)->fields(null, $discovery);
+        $key = $projectId && $projectId > 0 ? self::projectLayoutKeys($projectId)['widgets'] : self::WIDGET_SETTING;
+        return $this->settings->saveSetting($key, $this->planTabWidgets($widgets, $tabs, $fields));
+    }
+
+    public function planTabWidgets(array $widgets, array $tabs, array $fields): string
+    {
+        $tabs = array_column($tabs, 'id');
         $normalized = [];
         $activeTab = is_string($widgets['activeTab'] ?? null) ? $widgets['activeTab'] : null;
         unset($widgets['activeTab']);
@@ -327,11 +363,8 @@ class TodoTabRegistry
                 $placed[$id] = true;
             }
         }
-        $key = $projectId && $projectId > 0
-            ? self::projectLayoutKeys($projectId)['widgets']
-            : 'leantimelib.todo.detail.tabWidgets';
         if ($activeTab !== null && in_array($activeTab, $tabs, true)) $normalized['activeTab'] = $activeTab;
-        return $this->settings->saveSetting($key, json_encode($normalized, JSON_THROW_ON_ERROR));
+        return json_encode($normalized, JSON_THROW_ON_ERROR);
     }
 
     private function tabsForSave(?TodoProviderDiscovery $discovery): ?array

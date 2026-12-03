@@ -7,7 +7,7 @@ use Leantime\Domain\Setting\Services\Setting as SettingService;
 /** Instance-wide definitions for Library-owned To-do sidebar dropdowns. */
 class TodoSidebarSectionRegistry
 {
-    private const SETTING = 'leantimelib.todo.detail.sidebarSections';
+    public const INSTANCE_LAYOUT_KEY = 'leantimelib.todo.detail.sidebarSections';
     private ?array $requestDefinitions = null;
 
     private const DEFAULTS = [
@@ -29,7 +29,7 @@ class TodoSidebarSectionRegistry
     public function definitions(): array
     {
         if ($this->requestDefinitions !== null) return $this->requestDefinitions;
-        $saved = $this->settings->getSetting(self::SETTING, null);
+        $saved = $this->settings->getSetting(self::INSTANCE_LAYOUT_KEY, null);
         if (! is_string($saved) || $saved === '') {
             return $this->defaultDefinitions();
         }
@@ -46,18 +46,22 @@ class TodoSidebarSectionRegistry
             $label = $definition['label'] ?? null;
             $icon = $definition['icon'] ?? '';
             if (! $this->validId($id) || ! is_string($label) || trim($label) === '' || ! is_string($icon)) continue;
-            $definitions[] = [
-                'id' => $id,
-                'label' => trim($label),
-                'icon' => trim($icon),
-                'defaultChildren' => self::DEFAULTS[$id]['defaultChildren'] ?? [],
-            ];
+            $definitions[] = ['id' => $id, 'label' => trim($label), 'icon' => trim($icon)];
         }
-        return $definitions;
+        return $this->withDefaultChildren($definitions);
     }
 
     /** Store only editor-submitted fields; omitted IDs represent deliberate deletions. */
     public function saveDefinitions(array $submitted): bool
+    {
+        $plan = $this->planDefinitions($submitted);
+        if ($plan === false || ! $this->settings->saveSetting(self::INSTANCE_LAYOUT_KEY, $plan['value'])) return false;
+        $this->requestDefinitions = $plan['definitions'];
+        return true;
+    }
+
+    /** @return array{value:string,definitions:array}|false */
+    public function planDefinitions(array $submitted): array|false
     {
         $definitions = [];
         $seen = [];
@@ -74,17 +78,23 @@ class TodoSidebarSectionRegistry
             $definitions[] = ['id' => $id, 'label' => trim($label), 'icon' => trim($icon)];
         }
         if (count($definitions) > 40) return false;
-        if (! $this->settings->saveSetting(self::SETTING, json_encode($definitions, JSON_THROW_ON_ERROR))) return false;
-        $this->requestDefinitions = array_map(static function (array $definition): array {
+        return [
+            'value' => json_encode($definitions, JSON_THROW_ON_ERROR),
+            'definitions' => $this->withDefaultChildren($definitions),
+        ];
+    }
+
+    private function withDefaultChildren(array $definitions): array
+    {
+        return array_map(static function (array $definition): array {
             return $definition + ['defaultChildren' => self::DEFAULTS[$definition['id']]['defaultChildren'] ?? []];
         }, $definitions);
-        return true;
     }
 
     public function resetDefinitions(): void
     {
         $this->requestDefinitions = $this->defaultDefinitions();
-        $this->settings->deleteSetting(self::SETTING);
+        $this->settings->deleteSetting(self::INSTANCE_LAYOUT_KEY);
     }
 
     private function defaultDefinitions(): array

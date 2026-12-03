@@ -9,7 +9,7 @@ use Leantime\Core\Auth\Permissions\PermissionService;
 use Leantime\Core\Exceptions\ValidationException;
 use Leantime\Domain\Projects\Permissions\ProjectsPermissions;
 use Leantime\Plugins\LeanLib\Services\ProjectIntegrationRegistry;
-use Leantime\Plugins\LeanLib\Services\ProjectTodoSettingsBatch;
+use Leantime\Plugins\LeanLib\Services\TodoSettingsBatch;
 use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoProviderDiscovery;
 use Leantime\Plugins\LeanLib\Services\TodoSectionRegistry;
@@ -140,7 +140,7 @@ class ProjectIntegrations
             if ($changes === null) {
                 return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
             }
-            $saved = app(ProjectTodoSettingsBatch::class)->persist($changes);
+            $saved = app(TodoSettingsBatch::class)->persist($changes);
         } catch (Throwable $exception) {
             Log::error('Leantime Library could not prepare the project To-do layout.', [
                 'project_id' => $projectId,
