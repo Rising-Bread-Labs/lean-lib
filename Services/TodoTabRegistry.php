@@ -3,7 +3,6 @@
 namespace Leantime\Plugins\LeanLib\Services;
 
 use Illuminate\Support\Facades\Log;
-use Leantime\Core\Events\EventDispatcher;
 use Leantime\Domain\Setting\Services\Setting as SettingService;
 use Throwable;
 
@@ -79,14 +78,15 @@ class TodoTabRegistry
     }
 
     /** @return array<int, array{id:string,label:string,icon:string,order:int,render:callable,builtin:bool}> */
-    public function getTabs(mixed $ticket = null, bool $includeDisabled = false, ?int $projectId = null): array
+    public function getTabs(mixed $ticket = null, bool $includeDisabled = false, ?int $projectId = null, ?TodoProviderDiscovery $discovery = null): array
+    {
+        $collection = ($discovery ?? new TodoProviderDiscovery())->tabs($ticket);
+        return $this->resolveTabs($collection['entries'], $ticket, $includeDisabled, $projectId);
+    }
+
+    private function resolveTabs(array $tabs, mixed $ticket, bool $includeDisabled, ?int $projectId): array
     {
         $projectId ??= (int) (is_object($ticket) ? ($ticket->projectId ?? 0) : 0);
-        $tabs = EventDispatcher::dispatch_filter('plugins.leantimelib.todo.detail.tabs', [], ['ticket' => $ticket], 'leantime');
-        if (! is_array($tabs)) {
-            Log::error('Leantime Library received an invalid To-do tab contribution list.');
-            $tabs = [];
-        }
 
         $normalized = [];
         $seen = ['ticketdetails' => true, 'files' => true, 'timesheet' => true];
@@ -160,22 +160,26 @@ class TodoTabRegistry
         return [];
     }
 
-    public function saveOrder(array $requestedOrder): bool
+    public function saveOrder(array $requestedOrder, ?TodoProviderDiscovery $discovery = null): bool
     {
-        $availableIds = array_column($this->getTabs(null, true), 'id');
+        $tabs = $this->tabsForSave($discovery);
+        if ($tabs === null) return false;
+        $availableIds = array_column($tabs, 'id');
         $order = $this->normalizeOrder($requestedOrder, $availableIds, $this->readSavedOrder());
         return $this->settings->saveSetting(self::ORDER_SETTING, json_encode($order, JSON_THROW_ON_ERROR));
     }
 
-    public function canSaveEnabled(array $enabledIds): bool
+    public function canSaveEnabled(array $enabledIds, ?TodoProviderDiscovery $discovery = null): bool
     {
-        $available = array_column($this->getTabs(null, true), 'id');
-        return $this->enabledSelection($enabledIds, $available) !== null;
+        $tabs = $this->tabsForSave($discovery);
+        return $tabs !== null && $this->enabledSelection($enabledIds, array_column($tabs, 'id')) !== null;
     }
 
-    public function saveEnabled(array $enabledIds): bool
+    public function saveEnabled(array $enabledIds, ?TodoProviderDiscovery $discovery = null): bool
     {
-        $availableIds = array_column($this->getTabs(null, true), 'id');
+        $tabs = $this->tabsForSave($discovery);
+        if ($tabs === null) return false;
+        $availableIds = array_column($tabs, 'id');
         $enabled = $this->enabledSelection($enabledIds, $availableIds);
         if ($enabled === null) return false;
         if ($enabled === []) return true;
@@ -206,11 +210,12 @@ class TodoTabRegistry
         return $this->saveProjectLayout($projectId, $requestedOrder, $visibleIds) === true;
     }
 
-    /** Returns null for invalid input and false when storage rejects the write. */
-    public function saveProjectLayout(int $projectId, array $requestedOrder, array $visibleIds): ?bool
+    /** Returns null for invalid input and false when discovery or storage fails. */
+    public function saveProjectLayout(int $projectId, array $requestedOrder, array $visibleIds, ?TodoProviderDiscovery $discovery = null): ?bool
     {
         if ($projectId < 1) return null;
-        $tabs = $this->getTabs(null, true);
+        $tabs = $this->tabsForSave($discovery);
+        if ($tabs === null) return false;
         $available = array_column($tabs, 'id');
         $instanceOrder = $this->readSavedOrder();
         $defaults = $this->normalizeOrder($available, $available, $instanceOrder);
@@ -276,10 +281,13 @@ class TodoTabRegistry
         return is_array($decoded) ? $decoded : [];
     }
 
-    public function saveTabWidgets(array $widgets, ?int $projectId = null): bool
+    public function saveTabWidgets(array $widgets, ?int $projectId = null, ?TodoProviderDiscovery $discovery = null): bool
     {
-        $tabs = array_column($this->getTabs(null, true), 'id');
-        $fields = app(TodoFieldRegistry::class)->fields();
+        $discovery ??= new TodoProviderDiscovery();
+        $tabs = $this->tabsForSave($discovery);
+        if ($tabs === null || ! $discovery->sections(null, ['projectId' => 0])['complete']) return false;
+        $tabs = array_column($tabs, 'id');
+        $fields = app(TodoFieldRegistry::class)->fields(null, $discovery);
         $normalized = [];
         $activeTab = is_string($widgets['activeTab'] ?? null) ? $widgets['activeTab'] : null;
         unset($widgets['activeTab']);
@@ -300,6 +308,12 @@ class TodoTabRegistry
             : 'leantimelib.todo.detail.tabWidgets';
         if ($activeTab !== null && in_array($activeTab, $tabs, true)) $normalized['activeTab'] = $activeTab;
         return $this->settings->saveSetting($key, json_encode($normalized, JSON_THROW_ON_ERROR));
+    }
+
+    private function tabsForSave(?TodoProviderDiscovery $discovery): ?array
+    {
+        $collection = ($discovery ?? new TodoProviderDiscovery())->tabs();
+        return $collection['complete'] ? $this->resolveTabs($collection['entries'], null, true, null) : null;
     }
 
     private function readProjectLayout(int $projectId): array

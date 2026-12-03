@@ -7,10 +7,22 @@ namespace Illuminate\Http {
     {
         public function __construct(private array $input) {}
 
+        public function isMethod(string $method): bool { return $method === 'POST'; }
+        public function expectsJson(): bool { return true; }
+        public function header(string $name): mixed { return null; }
+        public function input(string $key, mixed $default): mixed { return $this->input[$key] ?? $default; }
+
         public function only(array $keys): array
         {
             return array_intersect_key($this->input, array_fill_keys($keys, true));
         }
+    }
+}
+
+namespace Leantime\Core\Controller {
+    class Controller
+    {
+        public \Illuminate\Http\Request $incomingRequest;
     }
 }
 
@@ -66,24 +78,13 @@ namespace Leantime\Domain\Setting\Services {
     }
 }
 
-namespace Leantime\Core\Events {
-    class EventDispatcher
-    {
-        public static function dispatch_filter(string $hook, array $entries, array $context, string $namespace): array
-        {
-            if ($hook === 'plugins.leantimelib.gui.todo.widgets') {
-                $entries[] = ['id' => 'test.widget', 'label' => 'Widget', 'render' => static fn (): string => 'Widget'];
-            }
-            return $entries;
-        }
-    }
-}
-
 namespace {
     use Illuminate\Http\Request;
     use Leantime\Core\Auth\Permissions\PermissionService;
     use Leantime\Domain\Setting\Services\Setting;
     use Leantime\Plugins\LeanLib\Controllers\ProjectIntegrations;
+    use Leantime\Plugins\LeanLib\Controllers\Settings;
+    use Leantime\Plugins\LeanLib\Services\GuiSurfaceRegistry;
     use Leantime\Plugins\LeanLib\Services\ProjectIntegrationRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoSectionRegistry;
@@ -91,10 +92,11 @@ namespace {
     use Leantime\Plugins\LeanLib\Services\TodoTabRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoWidgetRegistry;
 
-    foreach (['ProjectIntegrationRegistry', 'TodoFieldRegistry', 'TodoSectionRegistry', 'TodoSidebarSectionRegistry', 'TodoTabRegistry', 'TodoWidgetRegistry'] as $service) {
-        require __DIR__.'/../Services/'.$service.'.php';
-    }
-    require __DIR__.'/../Controllers/ProjectIntegrations.php';
+    require __DIR__.'/fixtures/provider-hook-runtime.php';
+
+    registerFilter('leantime.'.TodoWidgetRegistry::FILTER, 10, static fn (array $entries): array => [...$entries,
+        ['id' => 'test.widget', 'label' => 'Widget', 'render' => static fn (): string => 'Widget'],
+    ]);
 
     function __(string $key): string
     {
@@ -123,6 +125,24 @@ namespace {
         };
     }
 
+    function request(): Request
+    {
+        global $instanceController;
+        return $instanceController->incomingRequest;
+    }
+
+    function session(): object
+    {
+        return new class {
+            public function token(): string { return 'fixture-token'; }
+        };
+    }
+
+    function abort_unless(bool $allowed, int $status): void
+    {
+        if (! $allowed) throw new RuntimeException('Unexpected request rejection.', $status);
+    }
+
     function check(bool $condition, string $message): void
     {
         if (!$condition) throw new RuntimeException($message);
@@ -130,7 +150,8 @@ namespace {
 
     $setting = new Setting();
     $sections = new TodoSectionRegistry($setting);
-    $fields = new TodoFieldRegistry($setting, new TodoSidebarSectionRegistry($setting));
+    $sidebar = new TodoSidebarSectionRegistry($setting);
+    $fields = new TodoFieldRegistry($setting, $sidebar);
     $tabs = new TodoTabRegistry($setting);
     $widgets = new TodoWidgetRegistry($setting, $tabs);
     $fieldKey = 'leantimelib.todo.detail.fieldLayout';
@@ -194,13 +215,132 @@ namespace {
     check($setting->writes === [$projectTab, $projectField, $projectWidget], 'Valid layouts save tabs before dependent fields and widgets.');
     check($widgets->layout(null, 7)['regions']['files']['content'] === ['test.widget'], 'Widget placement uses the new project tabs.');
 
+    $failureHook = null;
+    $seenContexts = [];
+    $widgetHook = 'leantime.'.TodoWidgetRegistry::FILTER;
+    foreach ([TodoTabRegistry::FILTER, TodoSectionRegistry::FILTER, $widgetHook] as $hook) {
+        registerFilter($hook, 15, static function (array &$entries, array $context) use ($hook, &$failureHook, &$seenContexts): mixed {
+            $seenContexts[$hook][] = $context;
+            if ($failureHook !== $hook) return $entries;
+            if ($hook === TodoSectionRegistry::FILTER) return 'invalid list';
+            $entries = [];
+            throw new RuntimeException('Fixture provider unavailable');
+        });
+    }
+    registerFilter(TodoTabRegistry::FILTER, 20, static fn (array $entries): array => [...$entries,
+        ['id' => 'healthy-tab', 'label' => 'Healthy tab', 'render' => static fn (): string => 'Tab content'],
+    ]);
+    registerFilter(TodoSectionRegistry::FILTER, 20, static fn (array $entries): array => [...$entries,
+        ['id' => 'healthy-section', 'label' => 'Healthy section', 'render' => static fn (): string => 'Section content'],
+    ]);
+    registerFilter($widgetHook, 20, static fn (array $entries): array => [...$entries,
+        ['id' => 'healthy.widget', 'label' => 'Healthy widget', 'render' => static fn (): string => 'Widget content'],
+    ]);
+
+    $savedProject = $setting->values;
+    foreach ([TodoTabRegistry::FILTER, TodoSectionRegistry::FILTER, $widgetHook] as $failureHook) {
+        $setting->writes = [];
+        [$status] = $controller->saveTodoLayout(new Request($payload), 7);
+        check($status === 503 && $setting->writes === [] && $setting->values === $savedProject, 'Incomplete discovery must leave the whole project layout unchanged for '.$failureHook);
+    }
+
+    $ticket = (object) ['id' => 10, 'projectId' => 7];
+    $failureHook = TodoTabRegistry::FILTER;
+    check(in_array('healthy-tab', array_column($tabs->getTabs($ticket, true), 'id'), true), 'A later tab survives a failing listener.');
+    check($tabs->saveOrder(['files']) === false && $tabs->saveEnabled(['files']) === false, 'Tab writes reject incomplete discovery.');
+    check(! $widgets->saveLayout([], []), 'A widget write also requires complete tab discovery.');
+    $failureHook = TodoSectionRegistry::FILTER;
+    check(array_column($sections->getSections($ticket, ['view' => 'todo'], true), 'id') === ['healthy-section'], 'A later section survives a non-array filter response.');
+    check(! $fields->saveLayout([]) && ! $sections->saveOrder([]) && ! $sections->setProjectLayout(7, [], []), 'Section-backed writes reject incomplete discovery.');
+    $failureHook = $widgetHook;
+    check(array_keys($widgets->definitions($ticket)) === ['test.widget', 'healthy.widget'], 'Widgets before and after a failed listener remain available.');
+    check(! $widgets->saveLayout([], []), 'An incomplete widget list may not replace the saved layout.');
+    check($setting->writes === [] && $setting->values === $savedProject, 'Direct registry writes also preserve saved layouts.');
+    check($seenContexts[TodoTabRegistry::FILTER][array_key_last($seenContexts[TodoTabRegistry::FILTER])]['ticket'] === null, 'Tab writes still discover without a ticket.');
+    check(in_array(['current_route' => 'setting.editCompanySettings', 'currentEvent' => TodoSectionRegistry::FILTER, 'ticket' => $ticket, 'view' => 'todo'], $seenContexts[TodoSectionRegistry::FILTER], true), 'Section discovery still forwards the ticket and render parameters.');
+    check(in_array(['current_route' => 'setting.editCompanySettings', 'currentEvent' => $widgetHook, 'ticket' => $ticket], $seenContexts[$widgetHook], true), 'Widget discovery still forwards the ticket.');
+
+    $failureHook = null;
+    $seenContexts = [];
+    [$status, $result] = $controller->saveTodoLayout(new Request($payload), 7);
+    check($status === 200 && $result === ['saved' => true], 'The layout can be saved after providers recover.');
+    check(array_map('count', $seenContexts) === [TodoTabRegistry::FILTER => 1, TodoSectionRegistry::FILTER => 1, $widgetHook => 1], 'Validation and all dependent project writes reuse the same discovery.');
+    check($seenContexts[TodoSectionRegistry::FILTER][0]['projectId'] === 7, 'Project layouts discover sections for the routed project.');
+
     $setting->writes = [];
     unset($payload['widgets']);
+    $failureHook = $widgetHook;
     [$status] = $controller->saveTodoLayout(new Request($payload), 7);
     check($status === 200 && !in_array($projectWidget, $setting->writes, true), 'A save from a caller that omits widgets must preserve widget overrides.');
 
+    $failureHook = TodoTabRegistry::FILTER;
+    $seenContexts = [];
     [$status, $result] = $controller->saveTodoLayout(new Request($payload + ['reset' => true]), 7);
     check($status === 200 && $result === ['saved' => true, 'reset' => true], 'A valid project reset succeeds.');
+    check($seenContexts === [], 'Reset does not discover contributions.');
     check($setting->values === $before, 'A project reset restores inheritance while leaving instance and other project settings intact.');
+
+    $instanceController = new Settings();
+    $instanceController->init($tabs, $sections, $fields, $sidebar, $setting, new GuiSurfaceRegistry());
+    $sidebarKey = 'leantimelib.todo.detail.sidebarSections';
+    $setting->values[$sidebarKey] = '[{"id":"sidebar-old","label":"Old group","icon":""}]';
+    $beforeInstanceSave = $setting->values;
+    $instancePayload = [
+        '_token' => 'fixture-token',
+        'tabOrder' => ['files', 'ticketdetails'],
+        'tabEnabled' => ['files', 'ticketdetails'],
+        'sidebarSectionsPresent' => true,
+        'sidebarSections' => ['sidebar-new' => ['label' => 'New group']],
+        'fieldLayout' => ['main' => ['headline'], 'sidebar' => ['sidebar-new', 'type'], 'groups' => ['sidebar-new' => ['type']]],
+    ];
+    $instanceController->incomingRequest = new Request($instancePayload);
+    $setting->writes = [];
+    $failureHook = $widgetHook;
+    [$status] = $instanceController->post([]);
+    check($status === 503 && $setting->writes === [] && $setting->values === $beforeInstanceSave, 'A late widget discovery failure must block all instance layout writes.');
+
+    $failureHook = null;
+    $seenContexts = [];
+    [$status, $result] = $instanceController->post([]);
+    check($status === 200 && $result === ['saved' => true], 'The instance layout can be saved after providers recover.');
+    check(array_column($sidebar->definitions(), 'id') === ['sidebar-new'], 'The successful retry replaces the existing sidebar group.');
+    check(json_decode($setting->values[$fieldKey], true)['groups'] === ['sidebar-new' => ['type']], 'Field layout validation uses the newly saved sidebar group.');
+    check(array_map('count', $seenContexts) === [TodoTabRegistry::FILTER => 1, TodoSectionRegistry::FILTER => 2, $widgetHook => 1], 'Instance writes use one collection per distinct filter context.');
+    check($seenContexts[TodoSectionRegistry::FILTER][0]['projectId'] === 0 && !array_key_exists('projectId', $seenContexts[TodoSectionRegistry::FILTER][1]), 'The two existing instance section contexts are preserved.');
+
+    $failureHook = $widgetHook;
+    $seenContexts = [];
+    $instanceController->incomingRequest = new Request($instancePayload + ['resetLayout' => true]);
+    [$status, $result] = $instanceController->post([]);
+    check($status === 200 && $result === ['saved' => true, 'reset' => true] && $seenContexts === [], 'Instance reset bypasses discovery even while a provider is failing.');
+
+    $tabOrderKey = 'leantimelib.todo.detail.tabOrder';
+    $tabDisabledKey = 'leantimelib.todo.detail.disabledTabs';
+    $savedOrder = '["files","missing-tab","ticketdetails","timesheet","healthy-tab"]';
+    $savedDisabled = '["files","ticketdetails","timesheet","healthy-tab"]';
+    $setting->values[$tabOrderKey] = $savedOrder;
+    $setting->values[$tabDisabledKey] = $savedDisabled;
+    $setting->values[$widgetKey] = '{"regions":{"missing-tab":{"content":["healthy.widget"]}},"parked":[]}';
+    $instancePayload['tabOrder'] = json_decode($savedDisabled, true, 512, JSON_THROW_ON_ERROR);
+    $instancePayload['tabEnabled'] = [];
+    $instanceController->incomingRequest = new Request($instancePayload);
+    $setting->writes = [];
+    $beforeUnavailableSave = $setting->values;
+    $failureHook = TodoTabRegistry::FILTER;
+    [$status] = $instanceController->post([]);
+    check($status === 503 && $setting->writes === [] && $setting->values === $beforeUnavailableSave, 'Failed discovery cannot authorize an unrelated save while a saved tab is unavailable.');
+    $failureHook = $widgetHook;
+    [$status] = $instanceController->post([]);
+    check($status === 503 && $setting->writes === [] && $setting->values === $beforeUnavailableSave, 'Failed widget discovery cannot rewrite the dormant widget placement.');
+
+    $failureHook = null;
+    $seenContexts = [];
+    [$status, $result] = $instanceController->post([]);
+    check($status === 200 && $result === ['saved' => true], 'Complete discovery allows an unrelated save while the saved visible provider tab is unavailable.');
+    check($setting->values[$tabOrderKey] === $savedOrder && $setting->values[$tabDisabledKey] === $savedDisabled, 'The unrelated save preserves the unavailable tab preference.');
+    check(json_decode($setting->values[$widgetKey], true)['regions']['missing-tab']['content'] === ['healthy.widget'], 'The unrelated save also preserves the dormant widget owner.');
+    check(count($seenContexts[TodoTabRegistry::FILTER]) === 1, 'Recovery validation and writes reuse one tab collection.');
+    check(count($seenContexts[$widgetHook]) === 1, 'Widget validation and dormant placement saves reuse one collection.');
+    check(array_column($tabs->getTabs(), 'id') === ['ticketdetails'], 'The live To-do still shows Details without saving it as visible.');
     echo "Project layout inheritance and save consistency passed.\n";
 }

@@ -3,7 +3,6 @@
 namespace Leantime\Plugins\LeanLib\Services;
 
 use Illuminate\Support\Facades\Log;
-use Leantime\Core\Events\EventDispatcher;
 use Leantime\Domain\Setting\Services\Setting as SettingService;
 use Throwable;
 
@@ -21,12 +20,11 @@ class TodoWidgetRegistry
         return $this->collectDefinitions($ticket, $this->tabs->getTabs($ticket, true, $projectId));
     }
 
-    private function collectDefinitions(mixed $ticket, array $tabs): array
+    private function collectDefinitions(mixed $ticket, array $tabs, ?TodoProviderDiscovery $discovery = null): array
     {
         $defaultTab = array_column(array_filter($tabs, static fn (array $tab): bool => $tab['enabled']), 'id')[0] ?? 'ticketdetails';
         $tabs = array_column($tabs, 'id');
-        $contributions = EventDispatcher::dispatch_filter(self::FILTER, [], ['ticket' => $ticket], 'leantime');
-        if (!is_array($contributions)) return [];
+        $contributions = ($discovery ?? new TodoProviderDiscovery())->widgets($ticket)['entries'];
         $reserved = array_fill_keys(array_merge(TodoFieldRegistry::reservedWidgetIds(), $tabs), true);
         $widgets = [];
         foreach ($contributions as $index => $widget) {
@@ -85,12 +83,12 @@ class TodoWidgetRegistry
         return $this->resolveLayout(null, $projectId, true);
     }
 
-    private function resolveLayout(mixed $ticket, ?int $requestedProjectId, bool $includeDisabled): array
+    private function resolveLayout(mixed $ticket, ?int $requestedProjectId, bool $includeDisabled, ?TodoProviderDiscovery $discovery = null): array
     {
         $projectId = $requestedProjectId ?? (int) (is_object($ticket) ? ($ticket->projectId ?? 0) : 0);
         $saved = $this->effectiveLayout($projectId);
-        $tabs = $this->tabs->getTabs($ticket, true, $projectId);
-        $widgets = $this->collectDefinitions($ticket, $tabs);
+        $tabs = $this->tabs->getTabs($ticket, true, $projectId, $discovery);
+        $widgets = $this->collectDefinitions($ticket, $tabs, $discovery);
         $visibleTabs = array_column($this->tabs->visibleTabs($tabs), 'id');
         $tabs = array_column($tabs, 'id');
         $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
@@ -154,10 +152,12 @@ class TodoWidgetRegistry
         return ['regions' => $regions, 'parked' => $parked, 'parkedTargets' => $parkedTargets, 'definitions' => $widgets];
     }
 
-    public function saveLayout(array $regions, array $parked, ?int $projectId = null, array $requestedParkedTargets = []): bool
+    public function saveLayout(array $regions, array $parked, ?int $projectId = null, array $requestedParkedTargets = [], ?TodoProviderDiscovery $discovery = null): bool
     {
-        $tabs = $this->tabs->getTabs(null, true, $projectId);
-        $widgets = $this->collectDefinitions(null, $tabs);
+        $discovery ??= new TodoProviderDiscovery();
+        if (! $discovery->tabs()['complete'] || ! $discovery->widgets()['complete']) return false;
+        $tabs = $this->tabs->getTabs(null, true, $projectId, $discovery);
+        $widgets = $this->collectDefinitions(null, $tabs, $discovery);
         $tabs = array_column($tabs, 'id');
         $saved = $this->effectiveLayout($projectId);
         $dormantTargets = $this->dormantParkedTargets($saved, $tabs, $widgets);
@@ -220,7 +220,7 @@ class TodoWidgetRegistry
                 ksort($regions);
                 return $regions;
             };
-            $global = $this->editorLayout();
+            $global = $this->resolveLayout(null, null, true, $discovery);
             if ($compact($normalized) === $compact($global['regions']) && $parked === $global['parked'] && $parkedTargets === $global['parkedTargets']) {
                 $this->reset($projectId);
                 return true;

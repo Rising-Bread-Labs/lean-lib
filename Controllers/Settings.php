@@ -12,6 +12,7 @@ use Leantime\Domain\Setting\Services\Setting as SettingService;
 use Leantime\Domain\Plugins\Services\Plugins as PluginService;
 use Leantime\Plugins\LeanLib\Services\TodoSectionRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
+use Leantime\Plugins\LeanLib\Services\TodoProviderDiscovery;
 use Leantime\Plugins\LeanLib\Services\TodoSidebarSectionRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoTabRegistry;
 use Leantime\Plugins\LeanLib\Services\GuiSurfaceRegistry;
@@ -132,12 +133,6 @@ class Settings extends Controller
 
         $resetLayout = filter_var($validated['resetLayout'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $enabledTabs = $validated['tabEnabled'] ?? [];
-        if (! $resetLayout && $enabledTabs === [] && ! $this->registry->canSaveEnabled([])) {
-            if ($wantsJson) return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
-            $this->assignPageData('Keep at least one To-do tab visible.');
-            return $this->tpl->display('leanlib.settings');
-        }
-
         if ($resetLayout) {
             $this->registry->resetLayout();
             $this->sidebarSectionRegistry->resetDefinitions();
@@ -148,29 +143,43 @@ class Settings extends Controller
             return Frontcontroller::redirect(BASE_URL.'/LeanLib/settings');
         }
 
+        $discovery = new TodoProviderDiscovery();
+        if (! $discovery->canSaveLayout()) {
+            $message = 'To-do providers could not be loaded. Try again before saving the layout.';
+            if ($wantsJson) return response()->json(['error' => $message], 503);
+            $this->assignPageData($message);
+            return $this->tpl->display('leanlib.settings');
+        }
+        if ($enabledTabs === [] && ! $this->registry->canSaveEnabled([], $discovery)) {
+            if ($wantsJson) return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
+            $this->assignPageData('Keep at least one To-do tab visible.');
+            return $this->tpl->display('leanlib.settings');
+        }
+
         $order = $validated['tabOrder'] ?? [];
         $failureLogged = false;
         try {
             $sidebarSectionsSaved = ! filter_var($validated['sidebarSectionsPresent'] ?? false, FILTER_VALIDATE_BOOLEAN)
                 || $this->sidebarSectionRegistry->saveDefinitions($validated['sidebarSections'] ?? []);
-            $tabsSaved = is_array($order) && $this->registry->saveOrder($order);
-            $tabsEnabledSaved = $this->registry->saveEnabled($enabledTabs);
+            $tabsSaved = is_array($order) && $this->registry->saveOrder($order, $discovery);
+            $tabsEnabledSaved = $this->registry->saveEnabled($enabledTabs, $discovery);
             $fieldLayoutSaved = $this->fieldRegistry->saveLayout([
                 'main' => $validated['fieldLayout']['main'] ?? [],
                 'auxiliary' => $validated['fieldLayout']['auxiliary'] ?? [],
                 'sidebar' => $validated['fieldLayout']['sidebar'] ?? [],
                 'hidden' => $validated['fieldLayout']['parked'] ?? [],
                 'groups' => $validated['fieldLayout']['groups'] ?? [],
-            ]);
+            ], null, $discovery);
             $tabWidgets = $validated['tabWidgets'] ?? [];
             if (isset($validated['tabWidgetsActive'])) $tabWidgets['activeTab'] = $validated['tabWidgetsActive'];
-            $tabWidgetsSaved = $this->registry->saveTabWidgets($tabWidgets);
+            $tabWidgetsSaved = $this->registry->saveTabWidgets($tabWidgets, null, $discovery);
             $todoContentWidgets = $validated['todoContentWidgets'] ?? [];
             $todoContentWidgetsSaved = app(\Leantime\Plugins\LeanLib\Services\TodoWidgetRegistry::class)->saveLayout(
                 $todoContentWidgets['regions'] ?? [],
                 $todoContentWidgets['parked'] ?? [],
                 null,
-                $todoContentWidgets['parkedTargets'] ?? []
+                $todoContentWidgets['parkedTargets'] ?? [],
+                $discovery
             );
             $fastOnboarding = filter_var($validated['fastOnboarding'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $fastOnboardingSaved = $this->settings->saveSetting('leantimelib.ui.fastOnboarding', $fastOnboarding ? '1' : '0');

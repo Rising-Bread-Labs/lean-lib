@@ -10,6 +10,7 @@ use Leantime\Core\Exceptions\ValidationException;
 use Leantime\Domain\Projects\Permissions\ProjectsPermissions;
 use Leantime\Plugins\LeanLib\Services\ProjectIntegrationRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
+use Leantime\Plugins\LeanLib\Services\TodoProviderDiscovery;
 use Leantime\Plugins\LeanLib\Services\TodoSectionRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoTabRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoWidgetRegistry;
@@ -58,8 +59,11 @@ class ProjectIntegrations
         $enabled = filter_var($input['useDefault'] ?? false, FILTER_VALIDATE_BOOLEAN)
             ? null
             : filter_var($input['enabled'] ?? null, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-        $result = app(\Leantime\Plugins\LeanLib\Services\TodoSectionRegistry::class)
-            ->setProjectSectionVisibility($projectId, $sectionId, $enabled);
+        $discovery = new TodoProviderDiscovery();
+        if (! $discovery->sections()['complete']) {
+            return response()->json(['error' => 'To-do providers could not be loaded. Try again before saving the layout.'], 503);
+        }
+        $result = app(TodoSectionRegistry::class)->setProjectSectionVisibility($projectId, $sectionId, $enabled, $discovery);
         if ($result === null) return response()->json(['error' => 'That To-do section is not registered.'], 422);
         return response()->json($result);
     }
@@ -135,16 +139,20 @@ class ProjectIntegrations
             return response()->json(['saved' => true, 'reset' => true]);
         }
 
-        $tabsSaved = $tabs->saveProjectLayout($projectId, $input['tabs']['order'], $input['tabs']['visible']);
+        $widgets = $input['widgets'] ?? null;
+        $discovery = new TodoProviderDiscovery();
+        if (! $discovery->canSaveLayout($projectId, $widgets !== null)) {
+            return response()->json(['error' => 'To-do providers could not be loaded. Try again before saving the layout.'], 503);
+        }
+        $tabsSaved = $tabs->saveProjectLayout($projectId, $input['tabs']['order'], $input['tabs']['visible'], $discovery);
         if ($tabsSaved === null) {
             return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
         }
 
-        $widgets = $input['widgets'] ?? null;
         if (! $tabsSaved
-            || ! app(TodoFieldRegistry::class)->saveLayout($input['fields'], $projectId)
+            || ! app(TodoFieldRegistry::class)->saveLayout($input['fields'], $projectId, $discovery)
             || ($widgets !== null && ! app(TodoWidgetRegistry::class)->saveLayout(
-                $widgets['regions'] ?? [], $widgets['parked'] ?? [], $projectId, $widgets['parkedTargets'] ?? []
+                $widgets['regions'] ?? [], $widgets['parked'] ?? [], $projectId, $widgets['parkedTargets'] ?? [], $discovery
             ))) {
             return response()->json(['error' => 'The project To-do layout could not be saved.'], 500);
         }

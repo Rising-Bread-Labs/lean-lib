@@ -2,35 +2,6 @@
 
 declare(strict_types=1);
 
-namespace Leantime\Core\Events {
-    class EventDispatcher
-    {
-        public static bool $reviewTabEnabled = true;
-        public static bool $summaryWidgetEnabled = true;
-
-        public static function dispatch_filter(string $hook, array $entries, array $context, string $namespace): array
-        {
-            if ($hook === 'plugins.leantimelib.gui.todo.widgets' && self::$summaryWidgetEnabled) {
-                $entries[] = [
-                    'id' => 'example.summary',
-                    'label' => 'Summary',
-                    'tab' => 'files',
-                    'render' => static fn (): string => '<p>Summary</p>',
-                ];
-            }
-            if ($hook === 'plugins.leantimelib.todo.detail.tabs' && self::$reviewTabEnabled) {
-                $entries[] = [
-                    'id' => 'example-review',
-                    'label' => 'Review',
-                    'render' => static fn (): string => '<p>Review</p>',
-                ];
-            }
-
-            return $entries;
-        }
-    }
-}
-
 namespace Leantime\Domain\Setting\Services {
     class Setting
     {
@@ -55,7 +26,6 @@ namespace Leantime\Domain\Setting\Services {
 }
 
 namespace {
-    use Leantime\Core\Events\EventDispatcher;
     use Leantime\Domain\Setting\Services\Setting;
     use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoLayoutEditor;
@@ -64,9 +34,22 @@ namespace {
     use Leantime\Plugins\LeanLib\Services\TodoTabRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoWidgetRegistry;
 
-    foreach (['TodoFieldRegistry', 'TodoLayoutEditor', 'TodoSectionRegistry', 'TodoSidebarSectionRegistry', 'TodoTabRegistry', 'TodoWidgetRegistry'] as $service) {
-        require __DIR__.'/../Services/'.$service.'.php';
-    }
+    require __DIR__.'/fixtures/provider-hook-runtime.php';
+
+    $reviewTabEnabled = true;
+    $summaryWidgetEnabled = true;
+    registerFilter(TodoTabRegistry::FILTER, 10, static function (array $entries) use (&$reviewTabEnabled): array {
+        if ($reviewTabEnabled) {
+            $entries[] = ['id' => 'example-review', 'label' => 'Review', 'render' => static fn (): string => '<p>Review</p>'];
+        }
+        return $entries;
+    });
+    registerFilter('leantime.'.TodoWidgetRegistry::FILTER, 10, static function (array $entries) use (&$summaryWidgetEnabled): array {
+        if ($summaryWidgetEnabled) {
+            $entries[] = ['id' => 'example.summary', 'label' => 'Summary', 'tab' => 'files', 'render' => static fn (): string => '<p>Summary</p>'];
+        }
+        return $entries;
+    });
 
     define('BASE_URL', 'http://localhost');
 
@@ -172,7 +155,7 @@ namespace {
     check($tabs->setProjectLayout(44, $order, ['example-review']), 'A project may use only a provider tab.');
     $tabKey = 'projectsettings.44.leantimelib.todo.detail.tabLayout';
     $savedTabs = $settings->getSetting($tabKey);
-    EventDispatcher::$reviewTabEnabled = false;
+    $reviewTabEnabled = false;
     $ticket = (object) ['projectId' => 44];
     ob_start();
     try {
@@ -189,7 +172,7 @@ namespace {
     $visibleOrder = renderedTabs($project, 'parked');
     check($tabs->saveProjectLayout(44, $visibleOrder, []) === true, 'Unrelated project save can keep the unavailable tab as the only visible selection.');
     check($settings->getSetting($tabKey) === $savedTabs, 'Recovery must preserve the original tab layout on disk.');
-    EventDispatcher::$reviewTabEnabled = true;
+    $reviewTabEnabled = true;
     check(array_column($tabs->getTabs($ticket), 'id') === ['example-review'], 'Returning providers must recover their saved visibility.');
 
     $orderKey = 'leantimelib.todo.detail.tabOrder';
@@ -200,7 +183,7 @@ namespace {
     $settings->saveSetting($disabledKey, json_encode([...$disabled, 'example-archived'], JSON_THROW_ON_ERROR));
     $globalOrder = $settings->getSetting($orderKey);
     $globalDisabled = $settings->getSetting($disabledKey);
-    EventDispatcher::$reviewTabEnabled = false;
+    $reviewTabEnabled = false;
     check(array_column($tabs->getTabs(), 'id') === ['ticketdetails'], 'Instance runtime recovers native Details.');
     $global = $editor->renderGlobalControls([], []);
     check(renderedTabs($global, 'tabs') === [], 'Instance editor keeps recovery out of submitted visibility.');
@@ -214,14 +197,14 @@ namespace {
     check(in_array('example-archived', json_decode($settings->getSetting($disabledKey), true, flags: JSON_THROW_ON_ERROR), true), 'A different unavailable tab stays explicitly disabled.');
     check(! $tabs->canSaveEnabled([]) && ! $tabs->saveEnabled([]), 'Instance save cannot park the last registered visible choice.');
     check($tabs->saveProjectLayout(44, $visibleOrder, []) === null, 'Project save cannot park the last registered visible choice.');
-    EventDispatcher::$reviewTabEnabled = true;
+    $reviewTabEnabled = true;
     check(array_column($tabs->getTabs(), 'id') === ['example-review', 'ticketdetails'], 'Details remains explicitly visible after the provider returns.');
     check(array_column($tabs->getTabs($ticket), 'id') === ['example-review', 'ticketdetails'], 'Project choices and unavailable provider visibility both survive.');
 
     check($tabs->saveEnabled(['files', 'example-review', 'ticketdetails']), 'Keep the default widget tab available during recovery.');
     $providerPlacement = ['example-review' => ['content' => [$id]]];
     check($widgets->saveLayout($providerPlacement, []), 'Place the widget on a provider tab.');
-    EventDispatcher::$reviewTabEnabled = false;
+    $reviewTabEnabled = false;
     check($widgets->layout()['regions']['files']['content'] === [$id], 'Live rendering may temporarily use the native home.');
     $editorMarkup = $editor->renderGlobalControls([], []);
     check(! str_contains($editorMarkup, 'data-todo-content-widget="'.$id.'"'), 'The editor must not submit the temporary runtime placement.');
@@ -230,22 +213,22 @@ namespace {
     check($widgets->editorLayout(53)['regions']['files']['content'] === [$id], 'An explicit empty project layout still uses the widget default.');
     check($widgets->saveLayout($home, [], 53) && $widgets->hasProjectLayout(53), 'The explicit project key must not acquire an inherited dormant owner.');
     check($widgets->saveLayout([], []), 'An unrelated instance save keeps the dormant position.');
-    EventDispatcher::$summaryWidgetEnabled = false;
+    $summaryWidgetEnabled = false;
     check($widgets->saveLayout([], []), 'An unrelated save also works while the widget contribution is unavailable.');
-    EventDispatcher::$summaryWidgetEnabled = true;
-    EventDispatcher::$reviewTabEnabled = true;
+    $summaryWidgetEnabled = true;
+    $reviewTabEnabled = true;
     check($widgets->layout()['regions']['example-review']['content'] === [$id], 'Returning provider restores the instance widget owner.');
     check($widgets->layout(null, 51)['regions']['example-review']['content'] === [$id], 'Returning provider restores the inherited widget owner.');
     check($widgets->layout(null, 53)['regions']['files']['content'] === [$id], 'The explicit project placement remains independent when the provider returns.');
 
     check($widgets->saveLayout($home, []) && $widgets->saveLayout($providerPlacement, [], 52), 'Set a distinct project widget owner.');
-    EventDispatcher::$reviewTabEnabled = false;
+    $reviewTabEnabled = false;
     check($widgets->saveLayout(['files' => ['unsupported' => [$id]]], [], 52) && $widgets->hasProjectLayout(52), 'An unrelated project save or invalid destination cannot discard a dormant override.');
-    EventDispatcher::$reviewTabEnabled = true;
+    $reviewTabEnabled = true;
     check($widgets->layout(null, 52)['regions']['example-review']['content'] === [$id], 'Returning provider restores the distinct project widget owner.');
-    EventDispatcher::$reviewTabEnabled = false;
+    $reviewTabEnabled = false;
     check($widgets->saveLayout(['ticketdetails' => ['content' => [$id]]], [], 52), 'An explicit project placement can supersede a dormant owner.');
-    EventDispatcher::$reviewTabEnabled = true;
+    $reviewTabEnabled = true;
     $moved = $widgets->layout(null, 52)['regions'];
     check($moved['ticketdetails']['content'] === [$id] && $moved['example-review']['content'] === [], 'An explicit move wins when the provider returns.');
     $widgets->reset(52);
@@ -253,13 +236,13 @@ namespace {
 
     $providerTarget = [$id => ['tab' => 'example-review', 'region' => 'content']];
     check($widgets->saveLayout([], [$id], null, $providerTarget), 'Park the widget with a provider return target.');
-    EventDispatcher::$reviewTabEnabled = false;
+    $reviewTabEnabled = false;
     check($widgets->editorLayout()['parkedTargets'] === $providerTarget, 'Editor keeps the unavailable parked return target.');
     check($widgets->saveLayout([], [$id], null, $providerTarget), 'An unrelated save keeps the unavailable parked return target.');
-    EventDispatcher::$summaryWidgetEnabled = false;
+    $summaryWidgetEnabled = false;
     check($widgets->saveLayout([], []), 'A missing parked widget can be omitted while its return tab is unavailable.');
-    EventDispatcher::$summaryWidgetEnabled = true;
-    EventDispatcher::$reviewTabEnabled = true;
+    $summaryWidgetEnabled = true;
+    $reviewTabEnabled = true;
     check($widgets->layout()['parkedTargets'] === $providerTarget, 'Returning providers recover the parked widget and its original return target.');
 
     echo "To-do tab and widget parking and inheritance passed.\n";
