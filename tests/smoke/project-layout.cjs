@@ -58,13 +58,13 @@ async function verifyProjectLayout(page, query) {
     await page.reload();
     await expect(instance.locator(parked)).toBeVisible();
 
-    for (const project of [projectA, projectB]) {
-        const inherited = await openProjectLayout(page, project);
-        await expect(inherited.locator(toggle)).not.toBeChecked();
-        await expect(inherited.locator(parked)).toHaveCount(1);
-    }
+    const second = await openProjectLayout(page, projectB);
+    await expect(second.locator(toggle)).not.toBeChecked();
+    await expect(second.locator(parked)).toHaveCount(1);
 
     const first = await openProjectLayout(page, projectA);
+    await expect(first.locator(toggle)).not.toBeChecked();
+    await expect(first.locator(parked)).toHaveCount(1);
     const projectSavePath = new URL(await first.getAttribute('data-endpoint')).pathname;
     await first.locator(toggle).press('Space');
     await first.locator(parked + ' [data-todo-content-park]').press('Enter');
@@ -74,7 +74,7 @@ async function verifyProjectLayout(page, query) {
     await expect(first.locator(toggle)).toBeChecked();
     await expect(first.locator(active)).toBeVisible();
 
-    const second = await openProjectLayout(page, projectB);
+    await openProjectLayout(page, projectB);
     await expect(second.locator(toggle)).not.toBeChecked();
     await expect(second.locator(parked)).toHaveCount(1);
 
