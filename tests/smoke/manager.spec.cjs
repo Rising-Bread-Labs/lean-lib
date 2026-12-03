@@ -249,7 +249,7 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
             'INSERT INTO zp_role_permissions (roleId, permissionId) SELECT r.id, p.id ' +
             "FROM zp_roles r CROSS JOIN zp_permissions p WHERE r.name = 'readonly' AND p.permissionKey = 'plugins.manage'",
         );
-        leantime('permissions:sync');
+        leantime('permissions:sync', '--domain=' + local);
 
         const delegated = await browser.newContext({ baseURL });
         await delegated.route('**/*', localRequestsOnly);
