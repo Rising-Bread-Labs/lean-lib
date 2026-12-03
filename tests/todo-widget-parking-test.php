@@ -181,10 +181,41 @@ namespace {
         ob_end_clean();
     }
     check(str_contains($headers, '&quot;tabs&quot;:[&quot;ticketdetails&quot;]'), 'The live adapter must receive the native fallback after the provider disappears.');
-    check(renderedTabs($editor->renderProjectControls(44, true), 'tabs') === ['ticketdetails'], 'The editor must also offer the native fallback.');
+    $project = $editor->renderProjectControls(44, true);
+    check(renderedTabs($project, 'tabs') === [], 'The editor must not show the runtime fallback as a saved visible selection.');
+    check(in_array('ticketdetails', renderedTabs($project, 'parked'), true), 'Editors can explicitly restore Details.');
+    check(str_contains($editor->renderProjectControls(44, false), 'data-todo-preview-panel="ticketdetails"><header>'), 'Readonly recovery also previews Details.');
+    $visibleOrder = renderedTabs($project, 'parked');
+    check($tabs->saveProjectLayout(44, $visibleOrder, []) === true, 'Unrelated project save can keep the unavailable tab as the only visible selection.');
     check($settings->getSetting($tabKey) === $savedTabs, 'Recovery must preserve the original tab layout on disk.');
     EventDispatcher::$reviewTabEnabled = true;
     check(array_column($tabs->getTabs($ticket), 'id') === ['example-review'], 'Returning providers must recover their saved visibility.');
+
+    $orderKey = 'leantimelib.todo.detail.tabOrder';
+    $disabledKey = 'leantimelib.todo.detail.disabledTabs';
+    check($tabs->saveOrder($order) && $tabs->saveEnabled(['example-review']), 'Instance may use only a provider tab.');
+    $settings->saveSetting($orderKey, json_encode(['files', 'example-review', 'example-archived', 'timesheet', 'ticketdetails'], JSON_THROW_ON_ERROR));
+    $disabled = json_decode($settings->getSetting($disabledKey), true, flags: JSON_THROW_ON_ERROR);
+    $settings->saveSetting($disabledKey, json_encode([...$disabled, 'example-archived'], JSON_THROW_ON_ERROR));
+    $globalOrder = $settings->getSetting($orderKey);
+    $globalDisabled = $settings->getSetting($disabledKey);
+    EventDispatcher::$reviewTabEnabled = false;
+    check(array_column($tabs->getTabs(), 'id') === ['ticketdetails'], 'Instance runtime recovers native Details.');
+    $global = $editor->renderGlobalControls([], []);
+    check(renderedTabs($global, 'tabs') === [], 'Instance editor keeps recovery out of submitted visibility.');
+    check($tabs->canSaveEnabled([]), 'Instance settings accept an empty registered selection when only an unavailable tab is enabled.');
+    check($tabs->saveOrder(renderedTabs($global, 'parked')) && $tabs->saveEnabled([]), 'Unrelated instance save keeps the unavailable tab.');
+    check($settings->getSetting($orderKey) === $globalOrder && $settings->getSetting($disabledKey) === $globalDisabled, 'Unrelated instance save preserves stored order and visibility.');
+    check($tabs->saveProjectLayout(45, renderedTabs($global, 'parked'), []) === true && ! $tabs->hasProjectLayout(45), 'An inheriting project does not acquire an override during recovery.');
+
+    check($tabs->saveProjectLayout(44, $visibleOrder, ['ticketdetails']) === true, 'A project can deliberately restore Details during recovery.');
+    check($tabs->saveEnabled(['ticketdetails']), 'An instance can deliberately restore Details during recovery.');
+    check(in_array('example-archived', json_decode($settings->getSetting($disabledKey), true, flags: JSON_THROW_ON_ERROR), true), 'A different unavailable tab stays explicitly disabled.');
+    check(! $tabs->canSaveEnabled([]) && ! $tabs->saveEnabled([]), 'Instance save cannot park the last registered visible choice.');
+    check($tabs->saveProjectLayout(44, $visibleOrder, []) === null, 'Project save cannot park the last registered visible choice.');
+    EventDispatcher::$reviewTabEnabled = true;
+    check(array_column($tabs->getTabs(), 'id') === ['example-review', 'ticketdetails'], 'Details remains explicitly visible after the provider returns.');
+    check(array_column($tabs->getTabs($ticket), 'id') === ['example-review', 'ticketdetails'], 'Project choices and unavailable provider visibility both survive.');
 
     echo "To-do tab and widget parking and inheritance passed.\n";
 }

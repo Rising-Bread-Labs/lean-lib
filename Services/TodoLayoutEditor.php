@@ -57,12 +57,14 @@ class TodoLayoutEditor
         $html .= '</div>';
         $previewTabs = [];
         foreach ($allTabs as $tab) if ($tab['enabled']) $previewTabs[] = $tab['id'];
-        $activePreviewTab = in_array($tabWidgets['activeTab'] ?? null, $previewTabs, true) ? $tabWidgets['activeTab'] : ($previewTabs[0] ?? 'ticketdetails');
+        $activePreviewTab = in_array($tabWidgets['activeTab'] ?? null, $previewTabs, true) ? $tabWidgets['activeTab'] : ($previewTabs[0] ?? '');
+        $previewPanel = $activePreviewTab !== '' ? $activePreviewTab : 'ticketdetails';
         $html .= '<div class="lt-library-ticket__tabstrip"><ol class="lt-library-zone" data-library-zone="tabs">';
         foreach ($allTabs as $tab) {
             if ($tab['enabled']) $html .= $this->widget('tabs', $tab['id'], $tab['label'], $tab['icon'], 'tabs', $tab['builtin'] ? 'Leantime tab' : 'Plugin tab', $global, $canEdit, null, $tab['id']);
         }
         $html .= '</ol></div><div class="lt-library-ticket__preview-tabs">';
+        $html .= '<p data-todo-recovery-preview role="status"'.($previewTabs === [] ? '' : ' hidden').'>The saved tabs are unavailable. The live To-do uses Details until a saved tab returns.</p>';
         $groupedIds = [];
         foreach ($layout['groups'] as $sectionId => $children) foreach ($children as $childId) $groupedIds[$childId] = $sectionId;
         $tabPanels = [
@@ -74,8 +76,8 @@ class TodoLayoutEditor
             if (!$tab['builtin']) $tabPanels[$tab['id']] = '<div class="lt-library-preview-native">Plugin provided tab content. The tab can be selected and ordered here; the provider owns its component layout.</div>';
         }
         foreach ($allTabs as $tab) {
-            if (!$tab['enabled'] && !$canEdit) continue;
-            $html .= '<section data-todo-preview-panel="'.$this->e($tab['id']).'"'.($tab['enabled'] && $tab['id'] === $activePreviewTab ? '' : ' hidden').'><header>'.$this->e($tab['label']).'</header>';
+            if (!$tab['enabled'] && !$canEdit && $tab['id'] !== $previewPanel) continue;
+            $html .= '<section data-todo-preview-panel="'.$this->e($tab['id']).'"'.($tab['id'] === $previewPanel ? '' : ' hidden').'><header>'.$this->e($tab['label']).'</header>';
             $html .= $tabPanels[$tab['id']] ?? '<div class="lt-library-preview-native">Tab content</div>';
             $html .= $this->renderContentWidgetZones($contentWidgetLayout, $tab['id'], $global, $canEdit);
             $html .= '</section>';
