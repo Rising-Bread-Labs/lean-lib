@@ -1,5 +1,6 @@
 const { execFileSync } = require('node:child_process');
 const { test, expect } = require('@playwright/test');
+const { verifyProjectLayout } = require('./project-layout.cjs');
 
 const installer = 'installer@example.test';
 const admin = 'smoke-owner@example.test';
@@ -184,6 +185,12 @@ test('authenticated plugin management and settings on Leantime 3.10.0', async ({
         expect((await save).status()).toBeLessThan(400);
         await page.reload();
         await expect(page.locator('#companyName')).toHaveValue('Updated Smoke Company');
+    });
+
+    await test.step('park and restore a provider widget while checking two project overrides', async () => {
+        leantime('plugin:install', names.SmokeRenderFailure);
+        leantime('plugin:enable', names.SmokeRenderFailure);
+        await verifyProjectLayout(page, query);
     });
 
     await test.step('deny direct manager navigation to an authenticated readonly user', async () => {

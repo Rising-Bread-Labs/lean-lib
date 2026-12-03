@@ -1,0 +1,96 @@
+const { expect } = require('@playwright/test');
+
+const workspace = '[data-library-workspace]';
+const widget = '[data-todo-content-widget="smoke.todoWidget"]';
+const parked = '[data-todo-generic-region="parked"] > ' + widget;
+const active = '[data-todo-generic-region="ticketdetails:content"] > ' + widget;
+const toggle = '[data-project-layout-toggle]';
+
+function seedProjects(query) {
+    query(`
+        INSERT INTO zp_projects (name, clientId, state, hourBudget, dollarBudget, menuType, psettings, type)
+        SELECT fixture.name, (SELECT MIN(id) FROM zp_clients), 0, '0', 0, 'default', 'all', 'project'
+        FROM (
+            SELECT 'Smoke To-do Project A' AS name
+            UNION ALL SELECT 'Smoke To-do Project B'
+        ) AS fixture
+    `);
+    const ids = query(`
+        SELECT id FROM zp_projects
+        WHERE name IN ('Smoke To-do Project A', 'Smoke To-do Project B')
+        ORDER BY name
+    `).split('\n');
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).not.toBe(ids[1]);
+    return ids.map((id) => '/projects/showProject/' + id);
+}
+
+async function openProjectLayout(page, project) {
+    const target = new URL(project + '#integrations', page.url()).href;
+    const response = page.url() === target ? await page.reload() : await page.goto(target);
+    if (response) expect(response.status()).toBe(200);
+    const layout = page.locator('[data-project-layout]');
+    await expect(layout).toBeVisible();
+    return layout;
+}
+
+async function saveViaUi(page, pathname, control) {
+    const [response] = await Promise.all([
+        page.waitForResponse((candidate) =>
+            candidate.request().method() === 'POST' && new URL(candidate.url()).pathname === pathname,
+        ),
+        control.press('Enter'),
+    ]);
+    expect(response.status()).toBe(200);
+}
+
+async function verifyProjectLayout(page, query) {
+    const [projectA, projectB] = seedProjects(query);
+    await page.goto('/LeanLib/settings');
+    const instance = page.locator(workspace);
+    await saveViaUi(page, '/LeanLib/settings', instance.locator(active + ' [data-todo-content-park]'));
+    await page.reload();
+    await expect(instance.locator(parked)).toBeVisible();
+
+    for (const project of [projectA, projectB]) {
+        const inherited = await openProjectLayout(page, project);
+        await expect(inherited.locator(toggle)).not.toBeChecked();
+        await expect(inherited.locator(parked)).toHaveCount(1);
+    }
+
+    const first = await openProjectLayout(page, projectA);
+    const projectSavePath = new URL(await first.getAttribute('data-endpoint')).pathname;
+    await first.locator(toggle).press('Space');
+    await first.locator(parked + ' [data-todo-content-park]').press('Enter');
+    await expect(first.locator(active)).toBeVisible();
+    await saveViaUi(page, projectSavePath, first.locator('[data-project-layout-save]'));
+    await openProjectLayout(page, projectA);
+    await expect(first.locator(toggle)).toBeChecked();
+    await expect(first.locator(active)).toBeVisible();
+
+    const second = await openProjectLayout(page, projectB);
+    await expect(second.locator(toggle)).not.toBeChecked();
+    await expect(second.locator(parked)).toHaveCount(1);
+
+    await openProjectLayout(page, projectA);
+    await Promise.all([
+        page.waitForEvent('framenavigated', {
+            predicate: (frame) => frame === page.mainFrame() && new URL(frame.url()).pathname === projectA,
+        }),
+        saveViaUi(page, projectSavePath, first.locator('[data-project-layout-reset]')),
+    ]);
+    await expect(first.locator(toggle)).not.toBeChecked();
+    await expect(first.locator(parked)).toHaveCount(1);
+
+    await page.goto('/LeanLib/settings');
+    await saveViaUi(page, '/LeanLib/settings', instance.locator(parked + ' [data-todo-content-park]'));
+    await page.reload();
+    await expect(instance.locator(active)).toBeVisible();
+    for (const project of [projectA, projectB]) {
+        const inherited = await openProjectLayout(page, project);
+        await expect(inherited.locator(toggle)).not.toBeChecked();
+        await expect(inherited.locator(active)).toHaveCount(1);
+    }
+}
+
+module.exports = { verifyProjectLayout };
