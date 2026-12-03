@@ -1142,6 +1142,8 @@
         editor.addEventListener('dragover', function (event) {
             const region = event.target.closest('[data-company-region]'); if (!dragged || !region) return;
             const [tabId, regionName] = region.dataset.companyRegion.split(':');
+            const control = dragged.querySelector('[data-company-park-widget]');
+            if (tabId === 'parked' && !control) return;
             const required = dragged.dataset.defaultRegion;
             if (regionName && dragged.dataset.placement !== 'any' && regionName !== required) return;
             event.preventDefault();
@@ -1153,7 +1155,6 @@
                 dragged.dataset.returnTab = tabId;
                 dragged.dataset.returnRegion = regionName;
             }
-            const control = dragged.querySelector('[data-company-park-widget]');
             if (control) control.textContent = tabId === 'parked' ? '+' : '×';
         });
         editor.addEventListener('drop', (event) => { if (event.target.closest('[data-company-region]')) event.preventDefault(); });
