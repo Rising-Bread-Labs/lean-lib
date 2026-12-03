@@ -3,14 +3,15 @@
 namespace Leantime\Plugins\LeanLib\Services;
 
 use Illuminate\Support\Facades\Log;
-use Leantime\Core\Events\EventDispatcher;
 use Leantime\Domain\Setting\Services\Setting as SettingService;
 use Throwable;
 
 /** Shared contribution registry for project-level integration settings panels. */
 class ProjectIntegrationRegistry
 {
-    public const FILTER = 'leantime.plugins.leantimelib.project.integrations.panels';
+    private const FILTER_NAME = 'plugins.leantimelib.project.integrations.panels';
+    public const FILTER = 'leantime.'.self::FILTER_NAME;
+    private const ORDER_SETTING = 'leantimelib.projectIntegrations.order';
 
     public function __construct(private SettingService $settings) {}
 
@@ -77,20 +78,17 @@ class ProjectIntegrationRegistry
     /** Return registered panels in the project override or instance order. */
     public function getPanels(int $projectId = 0): array
     {
-        $panels = EventDispatcher::dispatch_filter(
-            'plugins.leantimelib.project.integrations.panels',
-            [],
-            ['projectId' => $projectId],
-            'leantime'
-        );
-        if (! is_array($panels)) {
-            Log::error('Leantime Library received an invalid project integration panel list.');
-            return [];
-        }
+        return $this->panelLayout($projectId)['panels'];
+    }
+
+    /** @return array{panels: array, savedOrder: array, complete: bool} */
+    private function panelLayout(int $projectId): array
+    {
+        $collection = ProviderContributionCollector::collectWithStatus(self::FILTER_NAME, ['projectId' => $projectId]);
 
         $seen = [];
         $normalized = [];
-        foreach ($panels as $index => $panel) {
+        foreach ($collection['entries'] as $index => $panel) {
             if (! is_array($panel)) {
                 Log::error('Leantime Library skipped a malformed project integration contribution.', ['index' => $index]);
                 continue;
@@ -118,9 +116,9 @@ class ProjectIntegrationRegistry
                 'order' => is_int($panel['order'] ?? null) ? $panel['order'] : 100];
         }
 
-        $projectOrder = $projectId > 0 ? $this->projectOrder($projectId) : null;
-        $savedOrder = $projectOrder ?? json_decode((string) $this->settings->getSetting('leantimelib.projectIntegrations.order', '[]'), true);
-        $ranks = array_flip(is_array($savedOrder) ? $savedOrder : []);
+        $projectOrder = $projectId > 0 ? $this->readOrder($this->projectOrderKey($projectId)) : null;
+        $savedOrder = $projectOrder ?? $this->readOrder(self::ORDER_SETTING) ?? [];
+        $ranks = array_flip($savedOrder);
         usort($normalized, static function (array $left, array $right) use ($ranks): int {
             $leftSaved = isset($ranks[$left['id']]);
             $rightSaved = isset($ranks[$right['id']]);
@@ -129,15 +127,12 @@ class ProjectIntegrationRegistry
             return ($left['order'] <=> $right['order']) ?: strcmp($left['id'], $right['id']);
         });
 
-        return $normalized;
+        return ['panels' => $normalized, 'savedOrder' => $savedOrder, 'complete' => $collection['complete']];
     }
 
     public function saveGlobalOrder(array $requestedOrder): bool
     {
-        $available = array_column($this->getPanels(), 'id');
-        $order = array_values(array_intersect($requestedOrder, $available));
-        foreach ($available as $id) if (! in_array($id, $order, true)) $order[] = $id;
-        return $this->settings->saveSetting('leantimelib.projectIntegrations.order', json_encode($order, JSON_THROW_ON_ERROR));
+        return $this->saveOrder(self::ORDER_SETTING, $requestedOrder, 0);
     }
 
     public function renderGlobalOrderEditor(): string
@@ -157,7 +152,7 @@ class ProjectIntegrationRegistry
     {
         $panels = $this->getPanels($projectId);
         if ($panels === []) return '<div class="alert alert-info" role="status">No enabled plugins have contributed project integration panels yet.</div>';
-        $overridden = $this->projectOrder($projectId) !== null;
+        $overridden = $this->readOrder($this->projectOrderKey($projectId)) !== null;
         $endpoint = htmlspecialchars(rtrim(BASE_URL, '/').'/LeanLib/projectIntegrations/'.$projectId.'/panel-order', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $csrf = htmlspecialchars(csrf_token(), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $html = '<section class="leantimelib-project-order" data-project-integration-order data-endpoint="'.$endpoint.'" data-csrf="'.$csrf.'">';
@@ -177,22 +172,42 @@ class ProjectIntegrationRegistry
     public function saveProjectOrder(int $projectId, array $requestedOrder, bool $useDefault = false): bool
     {
         if ($projectId < 1) return false;
-        $key = 'projectsettings.'.$projectId.'.leantimelib.projectIntegrations.order';
+        $key = $this->projectOrderKey($projectId);
         if ($useDefault) {
             $this->settings->deleteSetting($key);
             return true;
         }
-        $available = array_column($this->getPanels($projectId), 'id');
+        return $this->saveOrder($key, $requestedOrder, $projectId);
+    }
+
+    private function saveOrder(string $key, array $requestedOrder, int $projectId): bool
+    {
+        $layout = $this->panelLayout($projectId);
+        $available = array_column($layout['panels'], 'id');
         $order = array_values(array_intersect($requestedOrder, $available));
         foreach ($available as $id) if (! in_array($id, $order, true)) $order[] = $id;
+
+        if (! $layout['complete']) {
+            // Keep previously saved places for unavailable panels during a partial read.
+            // New overrides use the effective instance order until saved for this project.
+            foreach ($layout['savedOrder'] as $position => $id) {
+                if (! in_array($id, $available, true)) array_splice($order, $position, 0, [$id]);
+            }
+        }
+
         return $this->settings->saveSetting($key, json_encode($order, JSON_THROW_ON_ERROR));
     }
 
-    private function projectOrder(int $projectId): ?array
+    private function projectOrderKey(int $projectId): string
     {
-        $saved = $this->settings->getSetting('projectsettings.'.$projectId.'.leantimelib.projectIntegrations.order', null);
+        return 'projectsettings.'.$projectId.'.'.self::ORDER_SETTING;
+    }
+
+    private function readOrder(string $key): ?array
+    {
+        $saved = $this->settings->getSetting($key, null);
         if (! is_string($saved) || $saved === '') return null;
         $decoded = json_decode($saved, true);
-        return is_array($decoded) ? $decoded : null;
+        return is_array($decoded) ? array_values(array_filter($decoded, 'is_string')) : null;
     }
 }
