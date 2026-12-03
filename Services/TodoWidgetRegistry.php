@@ -83,7 +83,7 @@ class TodoWidgetRegistry
         return $this->resolveLayout(null, $projectId, true);
     }
 
-    private function resolveLayout(mixed $ticket, ?int $requestedProjectId, bool $includeDisabled, ?TodoProviderDiscovery $discovery = null): array
+    private function resolveLayout(mixed $ticket, ?int $requestedProjectId, bool $includeDisabled, ?TodoProviderDiscovery $discovery = null, bool $includeUnavailableWidgets = false): array
     {
         $projectId = $requestedProjectId ?? (int) (is_object($ticket) ? ($ticket->projectId ?? 0) : 0);
         $saved = $this->effectiveLayout($projectId);
@@ -92,9 +92,11 @@ class TodoWidgetRegistry
         $visibleTabs = array_column($this->tabs->visibleTabs($tabs), 'id');
         $tabs = array_column($tabs, 'id');
         $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
-        $dormantTargets = $includeDisabled ? $this->dormantParkedTargets($saved, $tabs, $widgets) : [];
-        $parked = array_values(array_intersect(array_filter($savedParked, 'is_string'), [...array_keys($widgets), ...array_keys($dormantTargets)]));
-        $parkedTargets = is_array($saved['parkedTargets'] ?? null) ? $saved['parkedTargets'] : [];
+        $dormantTargets = $includeDisabled ? $this->dormantParkedTargets($saved, $tabs, $widgets, $includeUnavailableWidgets) : [];
+        $parked = array_values(array_unique(array_intersect(array_filter($savedParked, 'is_string'), [...array_keys($widgets), ...array_keys($dormantTargets)])));
+        if ($includeUnavailableWidgets) $parked = $this->restoreUnavailableIds($parked, $savedParked, $widgets);
+        $savedTargets = is_array($saved['parkedTargets'] ?? null) ? $saved['parkedTargets'] : [];
+        $parkedTargets = [];
         $regions = [];
         foreach ($tabs as $tab) $regions[$tab] = array_fill_keys($this->regionsForTab($tab), []);
         $savedRegions = is_array($saved['regions'] ?? null) ? $saved['regions'] : [];
@@ -107,7 +109,7 @@ class TodoWidgetRegistry
         foreach ($tabs as $tab) {
             foreach ($regions[$tab] as $region => $_) {
                 $ids = is_array($savedRegions[$tab][$region] ?? null) ? $savedRegions[$tab][$region] : [];
-                $ids = array_values(array_intersect(array_filter($ids, 'is_string'), array_keys($widgets)));
+                $ids = array_values(array_unique(array_intersect(array_filter($ids, 'is_string'), array_keys($widgets))));
                 $ids = array_values(array_filter($ids, fn ($id) => ($owners[$id] ?? $tab) === $tab
                     && (($widgets[$id]['placement'] ?? 'region') === 'any' || $widgets[$id]['region'] === $region)
                     && !in_array($id, $parked, true)));
@@ -133,12 +135,14 @@ class TodoWidgetRegistry
         foreach ($dormantPlacements as $id => ['tab' => $tab, 'region' => $region]) {
             if (!in_array($id, $parked, true)) $regions[$tab][$region][] = $id;
         }
+        if ($includeUnavailableWidgets) $regions = $this->restoreUnavailableRegions($regions, $savedRegions, $tabs, $widgets, $parked);
         foreach ($parked as $id) {
             if (isset($dormantTargets[$id])) {
                 $parkedTargets[$id] = $dormantTargets[$id];
                 continue;
             }
-            $target = is_array($parkedTargets[$id] ?? null) ? $parkedTargets[$id] : [];
+            if (!isset($widgets[$id])) continue;
+            $target = is_array($savedTargets[$id] ?? null) ? $savedTargets[$id] : [];
             $tab = is_string($target['tab'] ?? null) && in_array($target['tab'], $tabs, true) ? $target['tab'] : $widgets[$id]['tab'];
             if ($widgets[$id]['placement'] !== 'any' && !isset($regions[$tab][$widgets[$id]['region']])) {
                 $tab = in_array($widgets[$id]['tab'], $tabs, true) ? $widgets[$id]['tab'] : ($tabs[0] ?? 'ticketdetails');
@@ -178,12 +182,10 @@ class TodoWidgetRegistry
         $widgets = $this->collectDefinitions(null, $tabs, $discovery);
         $tabs = array_column($tabs, 'id');
         $saved = $this->effectiveLayout($projectId);
-        $dormantTargets = $this->dormantParkedTargets($saved, $tabs, $widgets);
+        $dormantTargets = $this->dormantParkedTargets($saved, $tabs, $widgets, includeUnavailableWidgets: true);
         $parked = array_values(array_unique(array_intersect(array_filter($parked, 'is_string'), array_keys($widgets))));
         $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
-        foreach (array_values($savedParked) as $index => $id) {
-            if (is_string($id) && isset($dormantTargets[$id]) && !isset($widgets[$id])) array_splice($parked, $index, 0, [$id]);
-        }
+        $parked = $this->restoreUnavailableIds($parked, $savedParked, $widgets);
         $parkedTargets = [];
         foreach ($parked as $id) {
             $target = is_array($requestedParkedTargets[$id] ?? null) ? $requestedParkedTargets[$id] : [];
@@ -191,6 +193,7 @@ class TodoWidgetRegistry
                 $parkedTargets[$id] = $dormantTargets[$id];
                 continue;
             }
+            if (!isset($widgets[$id])) continue;
             $tab = is_string($target['tab'] ?? null) && in_array($target['tab'], $tabs, true) ? $target['tab'] : $widgets[$id]['tab'];
             $supportedRegions = $this->regionsForTab($tab);
             if ($widgets[$id]['placement'] !== 'any' && !in_array($widgets[$id]['region'], $supportedRegions, true)) {
@@ -228,6 +231,7 @@ class TodoWidgetRegistry
             $region = $widget['region'];
             $normalized[$tab][$region][] = $id;
         }
+        $normalized = $this->restoreUnavailableRegions($normalized, $savedRegions, $tabs, $widgets, $parked);
         if ($projectId && $projectId > 0) {
             $compact = static function (array $regions): array {
                 foreach ($regions as $tab => $tabRegions) {
@@ -238,7 +242,7 @@ class TodoWidgetRegistry
                 ksort($regions);
                 return $regions;
             };
-            $global = $this->resolveLayout(null, null, true, $discovery);
+            $global = $this->resolveLayout(null, null, true, $discovery, includeUnavailableWidgets: true);
             if ($compact($normalized) === $compact($global['regions']) && $parked === $global['parked'] && $parkedTargets === $global['parkedTargets']) {
                 return null;
             }
@@ -250,6 +254,51 @@ class TodoWidgetRegistry
     {
         $project = $projectId > 0 ? $this->readLayout(self::projectLayoutKey($projectId)) : null;
         return $project ?? $this->readLayout(self::SETTING) ?? [];
+    }
+
+    private function restoreUnavailableRegions(array $regions, array $savedRegions, array $tabs, array $widgets, array $parked): array
+    {
+        $used = array_fill_keys($parked, true);
+        foreach ($regions as $tabRegions) {
+            foreach ($tabRegions as $ids) foreach ($ids as $id) $used[$id] = true;
+        }
+        foreach ($tabs as $tab) {
+            foreach ($this->regionsForTab($tab) as $region) {
+                $savedIds = $savedRegions[$tab][$region] ?? null;
+                if (!is_array($savedIds)) continue;
+                $ids = $regions[$tab][$region] ?? [];
+                $restored = $this->restoreUnavailableIds($ids, $savedIds, $widgets, $used);
+                if ($restored !== $ids) {
+                    $regions[$tab][$region] = $restored;
+                    foreach ($restored as $id) $used[$id] = true;
+                }
+            }
+        }
+        return $regions;
+    }
+
+    private function restoreUnavailableIds(array $current, array $saved, array $widgets, array $used = []): array
+    {
+        $previous = null;
+        $pending = [];
+        foreach ($saved as $id) {
+            if (!$this->isWidgetId($id)) continue;
+            $position = array_search($id, $current, true);
+            if ($position !== false) {
+                // Insert before the next surviving neighbor without changing submitted order.
+                if ($pending !== []) array_splice($current, $position, 0, $pending);
+                $pending = [];
+                $previous = $id;
+            } elseif (!isset($widgets[$id]) && !isset($used[$id])) {
+                $pending[] = $id;
+                $used[$id] = true;
+            }
+        }
+        if ($pending !== []) {
+            $tail = $previous === null ? count($current) : array_search($previous, $current, true) + 1;
+            array_splice($current, $tail, 0, $pending);
+        }
+        return $current;
     }
 
     private function dormantPlacements(array $regions, array $registeredTabs, array $widgets): array
@@ -269,7 +318,7 @@ class TodoWidgetRegistry
         return $placements;
     }
 
-    private function dormantParkedTargets(array $saved, array $registeredTabs, array $widgets): array
+    private function dormantParkedTargets(array $saved, array $registeredTabs, array $widgets, bool $includeUnavailableWidgets = false): array
     {
         $targets = [];
         $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
@@ -278,7 +327,8 @@ class TodoWidgetRegistry
             if (!$this->isWidgetId($id) || !is_array($savedTargets[$id] ?? null)) continue;
             $tab = $savedTargets[$id]['tab'] ?? null;
             $region = $savedTargets[$id]['region'] ?? null;
-            if ($this->isUnavailableTab($tab, $registeredTabs) && $this->supportsRegion($tab, $region, $widgets[$id] ?? null)) {
+            if ($this->isTabId($tab) && (!in_array($tab, $registeredTabs, true) || ($includeUnavailableWidgets && !isset($widgets[$id])))
+                && $this->supportsRegion($tab, $region, $widgets[$id] ?? null)) {
                 $targets[$id] = ['tab' => $tab, 'region' => $region];
             }
         }
@@ -292,7 +342,12 @@ class TodoWidgetRegistry
 
     private function isUnavailableTab(mixed $tab, array $registeredTabs): bool
     {
-        return is_string($tab) && preg_match('/^[a-zA-Z][a-zA-Z0-9_-]{0,119}$/', $tab) === 1 && !in_array($tab, $registeredTabs, true);
+        return $this->isTabId($tab) && !in_array($tab, $registeredTabs, true);
+    }
+
+    private function isTabId(mixed $tab): bool
+    {
+        return is_string($tab) && preg_match('/^[a-zA-Z][a-zA-Z0-9_-]{0,119}$/', $tab) === 1;
     }
 
     private function supportsRegion(string $tab, mixed $region, ?array $widget): bool
