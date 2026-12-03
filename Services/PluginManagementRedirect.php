@@ -27,7 +27,13 @@ class PluginManagementRedirect
         if (($isNativeManager || $isMarketplaceInstall)
             && function_exists('can')
             && can(PluginsPermissions::MANAGE)) {
-            return new RedirectResponse(PluginManagerLocation::page(! $this->canUseEmbeddedManager()));
+            $destination = PluginManagerLocation::page(! $this->canUseEmbeddedManager());
+            if ($request->headers->get('HX-Request') === 'true') {
+                // HTMX follows HTTP redirects before deciding what to swap into the page.
+                return new Response('', Response::HTTP_OK, ['HX-Redirect' => $destination]);
+            }
+
+            return new RedirectResponse($destination);
         }
 
         return $next($request);
