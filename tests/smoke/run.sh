@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+package=${LEANLIB_SMOKE_PACKAGE:-}
+if [[ -n "$package" ]]; then
+    if [[ ! -f "$package" || ! -r "$package" ]]; then
+        printf 'Cannot read LeanLib package %s\n' "$package" >&2
+        exit 1
+    fi
+    package="$(realpath -- "$package")"
+fi
+
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 shopt -s nullglob
 browser_tests=(../*.test.cjs)
-if [[ -z "${LEANLIB_SMOKE_UPGRADE_FROM:-}" ]] && (( ${#browser_tests[@]} > 0 )); then
+if [[ -z "${LEANLIB_SMOKE_UPGRADE_FROM:-}" && -z "$package" ]] && (( ${#browser_tests[@]} > 0 )); then
     NODE_PATH="$PWD/node_modules" CHROMIUM_EXECUTABLE="${LEANLIB_CHROMIUM_EXECUTABLE:-}" \
         node --test "${browser_tests[@]}"
 fi
@@ -33,18 +42,29 @@ if [[ -n "${LEANLIB_SMOKE_UPGRADE_FROM:-}" ]]; then
     candidate="$LEANLIB_SMOKE_OUTPUT/candidate"
     mkdir -p "$installed/LeanLib" "$candidate"
     git -C ../.. archive "$LEANLIB_SMOKE_UPGRADE_FROM" "${runtime[@]}" | tar -xf - -C "$installed/LeanLib"
-    cp -R "${runtime[@]/#/../../}" "$candidate/"
+    if [[ -n "$package" ]]; then
+        tar -xzf "$package" -C "$candidate" --strip-components=1 LeanLib
+    else
+        cp -R "${runtime[@]/#/../../}" "$candidate/"
+    fi
     chmod a+x "$LEANLIB_SMOKE_OUTPUT"
     chmod -R a+rX "$installed" "$candidate"
     compose+=(--file upgrade/compose.yaml)
 else
     "${compose[@]}" create
     staged="$LEANLIB_SMOKE_OUTPUT/plugins"
-    mkdir -p "$staged/LeanLib"
-    cp -R "${runtime[@]/#/../../}" "$staged/LeanLib/"
-    cp -R fixtures/{SmokeAbsent,SmokeRenderFailure,SmokeInvalid} "$staged/"
+    mkdir -p "$staged"
+    plugins=(SmokeAbsent SmokeRenderFailure SmokeInvalid)
+    cp -R "${plugins[@]/#/fixtures/}" "$staged/"
     web_id="$("${compose[@]}" ps --all --quiet web)"
-    tar -C "$staged" --mode='a+rX' -cf - LeanLib SmokeAbsent SmokeRenderFailure SmokeInvalid |
+    if [[ -n "$package" ]]; then
+        gzip -dc -- "$package" | docker cp - "$web_id:/var/www/html/app/Plugins"
+    else
+        mkdir -p "$staged/LeanLib"
+        cp -R "${runtime[@]/#/../../}" "$staged/LeanLib/"
+        plugins+=(LeanLib)
+    fi
+    tar -C "$staged" --mode='a+rX' -cf - "${plugins[@]}" |
         docker cp - "$web_id:/var/www/html/app/Plugins"
     rm -rf -- "$staged"
 fi

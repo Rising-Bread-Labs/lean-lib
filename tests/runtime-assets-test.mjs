@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,5 +39,7 @@ for (const name of expected) {
         assert.equal(target.split(/[?#]/, 1)[0], '/' + name, `Mix manifest alias ${alias} must point to dist/${name}`);
     }
 }
+
+execFileSync(process.execPath, [join(root, 'scripts/set-release-version.mjs'), '--check'], { stdio: ['ignore', 'ignore', 'inherit'] });
 
 console.log('Runtime asset parity checks passed.');

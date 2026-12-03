@@ -1,0 +1,60 @@
+name: Prepare release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Next stable version (X.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Open the version pull request
+        env:
+          VERSION: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "Run Prepare release on the default branch." >&2
+            exit 1
+          fi
+          node scripts/set-release-version.mjs "$VERSION"
+          node tests/runtime-assets-test.mjs
+          branch="release/v$VERSION"
+          existing="$(gh pr list --state open --head "$branch" --base "$DEFAULT_BRANCH" --json url --jq '.[0].url // empty')"
+          if [[ -n "$existing" ]]; then
+            printf '%s\n' "$existing"
+            exit 0
+          fi
+          remote_branch="$(git ls-remote --heads origin "refs/heads/$branch")"
+          if [[ -n "$remote_branch" ]]; then
+            git fetch --no-tags origin "refs/heads/$branch"
+            if ! git diff --quiet FETCH_HEAD --; then
+              echo "The existing release branch differs. Review it before retrying." >&2
+              exit 1
+            fi
+          else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add composer.json dist/mix-manifest.json
+            git commit -m "Prepare LeanLib $VERSION"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          gh pr create --base "$DEFAULT_BRANCH" --head "$branch" --title "Prepare LeanLib $VERSION" \
+            --body "Set the package and asset version to $VERSION. The Release candidate workflow checks a fresh installation and folder replacement using the same archive."
