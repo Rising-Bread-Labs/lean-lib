@@ -18,7 +18,10 @@ class ProjectIntegrationRegistry
     public function renderPanels(int $projectId, bool $canEdit): string
     {
         $guiRegistry = app(GuiSurfaceRegistry::class);
-        $guiSurfaces = $guiRegistry->getSurfaces();
+        $guiSurfaces = array_values(array_filter(
+            $guiRegistry->getSurfaces(),
+            static fn (array $surface): bool => $surface['id'] !== 'company-settings'
+        ));
         foreach ($guiSurfaces as &$surface) {
             $surface['editorHtml'] = $guiRegistry->renderEditor($surface, [
                 'projectId' => $projectId,

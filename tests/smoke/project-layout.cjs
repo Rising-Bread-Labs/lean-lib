@@ -35,6 +35,7 @@ async function openProjectLayout(page, project) {
     if (response) expect(response.status()).toBe(200);
     const layout = page.locator('[data-project-layout]');
     await expect(layout).toBeVisible();
+    await expect(page.locator('[data-gui-surface="company-settings"]')).toHaveCount(0);
     return layout;
 }
 
@@ -51,6 +52,7 @@ async function saveViaUi(page, pathname, control) {
 async function verifyProjectLayout(page, query) {
     const [projectA, projectB] = seedProjects(query);
     await page.goto('/LeanLib/settings');
+    await expect(page.locator('[data-gui-surface="company-settings"]')).toHaveCount(1);
     const instance = page.locator(workspace);
     await saveViaUi(page, '/LeanLib/settings', instance.locator(active + ' [data-todo-content-park]'));
     await page.reload();
