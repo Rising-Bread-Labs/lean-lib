@@ -102,6 +102,21 @@
         if (window.jQuery) {
             try {
                 const tabs = window.jQuery(root);
+                let restoringHistory = false;
+                const selectTabFromLocation = function (preserveHash) {
+                    if (!root.isConnected) return;
+                    const activeHash = window.location.hash.replace(/^#/, '');
+                    const selectedTab = panels.has(activeHash) ? activeHash : ((layout.tabs || [])[0] || 'details');
+                    const selectedIndex = Array.from(list.children).filter((item) => !item.hidden).findIndex((item) => item.querySelector('a[href="#' + CSS.escape(selectedTab) + '"]'));
+                    if (selectedIndex < 0 || selectedIndex === tabs.tabs('option', 'active')) return;
+
+                    restoringHistory = preserveHash;
+                    try {
+                        tabs.tabs('option', 'active', selectedIndex);
+                    } finally {
+                        restoringHistory = false;
+                    }
+                };
                 const configureTabs = function () {
                     if (!tabs.data('ui-tabs')) return;
                     tabs.tabs('refresh');
@@ -112,19 +127,19 @@
                         // widget exists instead of silently missing initialization.
                         tabs.tabs('option', 'activate', function (event, ui) {
                             const panelId = ui && ui.newPanel && ui.newPanel.attr('id');
-                            if (!panelId || !panels.has(panelId)) return;
+                            if (restoringHistory || !panelId || !panels.has(panelId)) return;
 
                             const hash = '#' + panelId;
                             if (window.location.hash !== hash) {
                                 window.history.replaceState(null, '', window.location.pathname + window.location.search + hash);
                             }
                         });
+                        const restoreTab = () => selectTabFromLocation(true);
+                        window.addEventListener('popstate', restoreTab);
+                        window.addEventListener('hashchange', restoreTab);
                         root.dataset.leantimelibCompanyHashHandler = '1';
                     }
-                    const activeHash = window.location.hash.replace(/^#/, '');
-                    const selectedTab = panels.has(activeHash) ? activeHash : ((layout.tabs || [])[0] || 'details');
-                    const selectedIndex = Array.from(list.children).filter((item) => !item.hidden).findIndex((item) => item.querySelector('a[href="#' + CSS.escape(selectedTab) + '"]'));
-                    if (selectedIndex >= 0) tabs.tabs('option', 'active', selectedIndex);
+                    selectTabFromLocation(false);
                 };
 
                 if (tabs.data('ui-tabs')) {
