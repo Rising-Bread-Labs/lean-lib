@@ -182,6 +182,16 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
         expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('0.0.2');
         expect(enabledPluginVersion('SmokeAbsent', local)).toBe('0.0.1');
 
+        await test.step('reject metadata refresh without a CSRF token', async () => {
+            const status = await page.evaluate(async () => {
+                const response = await fetch('/LeanLib/plugins/check-for-updates', { method: 'POST', credentials: 'same-origin' });
+                return response.status;
+            });
+            expect(status).toBe(419);
+            expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('0.0.2');
+            expect(query(lifecycle)).toBe(lifecycleBefore);
+        });
+
         await page.locator(manager).getByRole('button', { name: 'Refresh metadata' }).click();
         await expect(page.locator('[data-plugin-metadata-status]')).toContainText('Refreshed metadata for 1 plugin(s)');
         expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('1.0.0');
