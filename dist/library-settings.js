@@ -14,6 +14,7 @@
         let saveTimer = null;
         let saving = false;
         let saveAgain = false;
+        let pendingReset = null;
         let draggedChanged = false;
         let draggedTodoContentWidget = null;
 
@@ -214,7 +215,7 @@
         }
 
         function scheduleSave(immediate) {
-            if (!isGlobal) return;
+            if (!isGlobal || pendingReset) return;
             if (hasBlankNewSection()) {
                 setStatus('Name the new section or leave it blank to discard it.', 'pending');
                 return;
@@ -269,7 +270,8 @@
         }
 
         async function saveSettings() {
-            if (!isGlobal) return;
+            saveTimer = null;
+            if (!isGlobal || pendingReset) return;
             if (saving) { saveAgain = true; return; }
             if (hasBlankNewSection()) return;
             syncPlacementInputs();
@@ -300,7 +302,9 @@
                 console.error('[LeanLib settings autosave]', error);
             } finally {
                 saving = false;
-                if (saveAgain) {
+                if (pendingReset) {
+                    pendingReset();
+                } else if (saveAgain) {
                     saveAgain = false;
                     scheduleSave(true);
                 }
@@ -308,31 +312,42 @@
         }
 
         function resetLayout(button) {
-            if (!isGlobal || !button) return;
+            if (!isGlobal || !button || pendingReset) return;
+            const resumeSaveOnFailure = saveTimer !== null || saveAgain;
             window.clearTimeout(saveTimer);
-            if (saving) {
-                saveAgain = false;
-                window.setTimeout(function () { resetLayout(button); }, 100);
-                return;
-            }
-            button.disabled = true;
+            saveTimer = null;
+            saveAgain = false;
+            const enabledControls = Array.from(form.elements).filter((control) => !control.disabled
+                && control.type !== 'hidden' && control.matches('button, input, select, textarea'));
+            const wasInert = workspace.inert;
+            pendingReset = async function () {
+                setStatus('Restoring To-do layout defaults…', 'saving');
+                const body = new FormData();
+                const csrf = form.querySelector('input[name="_token"]');
+                if (csrf) body.append('_token', csrf.value);
+                body.append('resetLayout', '1');
+                try {
+                    const response = await fetch(form.action, {
+                        method: 'POST', credentials: 'same-origin',
+                        headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: body
+                    });
+                    const result = await response.json().catch(function () { return {}; });
+                    if (!response.ok || result.reset !== true) throw new Error(result.error || result.message || 'The server did not confirm the reset.');
+                    window.location.reload();
+                } catch (error) {
+                    pendingReset = null;
+                    workspace.inert = wasInert;
+                    enabledControls.forEach((control) => { control.disabled = false; });
+                    if (document.activeElement === document.body) button.focus();
+                    setStatus(error.message, 'error');
+                    console.error('[LeanLib settings reset]', error);
+                    if (resumeSaveOnFailure) scheduleSave();
+                }
+            };
+            workspace.inert = true;
+            enabledControls.forEach((control) => { control.disabled = true; });
             setStatus('Restoring To-do layout defaults…', 'saving');
-            const body = new FormData();
-            const csrf = form.querySelector('input[name="_token"]');
-            if (csrf) body.append('_token', csrf.value);
-            body.append('resetLayout', '1');
-            fetch(form.action, {
-                method: 'POST', credentials: 'same-origin',
-                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: body
-            }).then(async function (response) {
-                const result = await response.json().catch(function () { return {}; });
-                if (!response.ok || result.reset !== true) throw new Error(result.error || result.message || 'The server did not confirm the reset.');
-                window.location.reload();
-            }).catch(function (error) {
-                button.disabled = false;
-                setStatus(error.message, 'error');
-                console.error('[LeanLib settings reset]', error);
-            });
+            if (!saving) pendingReset();
         }
 
         function discardNewSection(section) {
@@ -894,60 +909,93 @@
 
     function installPluginManager(manager) {
         if (manager.dataset.managerInstalled === '1') return;
+        const detail = manager.querySelector('.lt-library-manager__detail');
+        if (!detail) return;
         manager.dataset.managerInstalled = '1';
-        let selectionRequest = 0;
+        const managerPath = window.location.pathname;
+        let renderedSearch = window.location.search;
+        let pendingSelection = null;
 
-        function setSelectedPlugin(folder) {
-            manager.querySelectorAll('.lt-library-manager__plugin').forEach(function (link) {
-                const selected = new URL(link.href, window.location.href).searchParams.get('libraryPlugin') === folder;
-                link.classList.toggle('is-selected', selected);
-                if (selected) link.setAttribute('aria-current', 'page');
-                else link.removeAttribute('aria-current');
-            });
+        function pluginFolder(link, baseUrl) {
+            return link ? new URL(link.getAttribute('href'), baseUrl).searchParams.get('libraryPlugin') : null;
         }
 
-        async function loadSelectedPlugin(url, pushHistory) {
-            const request = ++selectionRequest;
-            const targetUrl = new URL(url, window.location.href);
-            if (targetUrl.origin !== window.location.origin || targetUrl.pathname !== window.location.pathname) return false;
+        function clearSelectionRequest() {
+            pendingSelection = null;
+            manager.classList.remove('is-loading-plugin');
+            detail.removeAttribute('aria-busy');
+        }
 
-            const detail = manager.querySelector('.lt-library-manager__detail');
-            if (!detail) return false;
+        function cancelSelectionRequest() {
+            if (!pendingSelection) return;
+            pendingSelection.abort();
+            clearSelectionRequest();
+        }
+
+        async function loadSelectedPlugin(targetUrl, pushHistory) {
+            cancelSelectionRequest();
+            const startingUrl = window.location.href;
+            const request = new AbortController();
+            pendingSelection = request;
             manager.classList.add('is-loading-plugin');
             detail.setAttribute('aria-busy', 'true');
 
+            // A tab change can supersede a pending click. History already owns its URL.
+            const isCurrent = () => pendingSelection === request && manager.isConnected
+                && (pushHistory ? window.location.href === startingUrl
+                    : window.location.pathname === managerPath && window.location.search === targetUrl.search);
             try {
                 const response = await fetch(targetUrl.href, {
+                    signal: request.signal,
                     credentials: 'same-origin',
                     headers: { 'Accept': 'text/html', 'X-Requested-With': 'XMLHttpRequest' }
                 });
                 if (!response.ok) throw new Error('Plugin details could not be loaded.');
                 const html = await response.text();
-                if (request !== selectionRequest) return true;
+                if (!isCurrent()) {
+                    if (pendingSelection === request) syncHistorySelection();
+                    return;
+                }
 
                 const nextDocument = new DOMParser().parseFromString(html, 'text/html');
                 const nextManager = nextDocument.querySelector('[data-library-manager]');
                 const nextDetail = nextManager && nextManager.querySelector('.lt-library-manager__detail');
-                if (!nextManager || !nextDetail) throw new Error('The manager detail panel was not present in the response.');
+                if (!nextDetail) throw new Error('The manager detail panel was not present in the response.');
 
-                detail.replaceWith(nextDetail);
                 const serverSelectedLink = nextManager.querySelector('.lt-library-manager__plugin[aria-current="page"]');
-                const folder = targetUrl.searchParams.get('libraryPlugin')
-                    || (serverSelectedLink ? new URL(serverSelectedLink.href, targetUrl.href).searchParams.get('libraryPlugin') : null);
-                setSelectedPlugin(folder);
-                if (pushHistory) window.history.pushState({ libraryPlugin: folder }, '', targetUrl.href);
-                return true;
-            } catch (error) {
-                if (request !== selectionRequest) return true;
-                window.location.assign(targetUrl.href);
-                return false;
-            } finally {
-                if (request === selectionRequest) {
-                    manager.classList.remove('is-loading-plugin');
-                    const currentDetail = manager.querySelector('.lt-library-manager__detail');
-                    if (currentDetail) currentDetail.removeAttribute('aria-busy');
+                const folder = pluginFolder(serverSelectedLink, targetUrl.href);
+                const links = Array.from(manager.querySelectorAll('.lt-library-manager__plugin'));
+                const selectedLink = folder === null ? null : links.find((link) => pluginFolder(link, startingUrl) === folder);
+                if ((folder === null && links.length > 0) || (folder !== null && !selectedLink)) {
+                    throw new Error('The displayed plugin list could not represent the server selection.');
                 }
+
+                const restoreFocus = detail.contains(document.activeElement);
+                if (pushHistory) window.history.pushState({ libraryPlugin: folder }, '', targetUrl.href);
+                renderedSearch = targetUrl.search;
+                detail.replaceChildren(...nextDetail.childNodes);
+                links.forEach(function (link) {
+                    const selected = link === selectedLink;
+                    link.classList.toggle('is-selected', selected);
+                    if (selected) link.setAttribute('aria-current', 'page');
+                    else link.removeAttribute('aria-current');
+                });
+                if (restoreFocus && selectedLink) selectedLink.focus({ preventScroll: true });
+            } catch (error) {
+                if (isCurrent()) {
+                    if (pushHistory) window.location.assign(targetUrl.href);
+                    else window.location.reload();
+                } else if (pendingSelection === request) syncHistorySelection();
+            } finally {
+                if (pendingSelection === request) clearSelectionRequest();
             }
+        }
+
+        function syncHistorySelection() {
+            if (!manager.isConnected) return;
+            const url = new URL(window.location.href);
+            if (url.pathname !== managerPath || url.search === renderedSearch) cancelSelectionRequest();
+            else loadSelectedPlugin(url, false);
         }
 
         manager.addEventListener('click', function (event) {
@@ -957,19 +1005,14 @@
             const url = new URL(link.href, window.location.href);
             if (url.origin !== window.location.origin || url.pathname !== window.location.pathname) return;
             event.preventDefault();
-            if (link.classList.contains('is-selected') || url.href === window.location.href) return;
-            loadSelectedPlugin(url.href, true);
+            if (link.classList.contains('is-selected') && window.location.search === renderedSearch) {
+                cancelSelectionRequest();
+                return;
+            }
+            loadSelectedPlugin(url, url.href !== window.location.href);
         });
 
-        window.addEventListener('popstate', function () {
-            const folder = new URL(window.location.href).searchParams.get('libraryPlugin');
-            if (folder) setSelectedPlugin(folder);
-            else manager.querySelectorAll('.lt-library-manager__plugin').forEach((link) => {
-                link.classList.remove('is-selected');
-                link.removeAttribute('aria-current');
-            });
-            loadSelectedPlugin(window.location.href, false);
-        });
+        window.addEventListener('popstate', syncHistorySelection);
 
         manager.addEventListener('submit', function (event) {
             const form = event.target.closest('[data-plugin-remove-form]');

@@ -17,6 +17,21 @@ class PluginPreflight
      */
     public function inspect(string $folder): array
     {
+        return $this->inspectManifest($folder, null);
+    }
+
+    /** @return array{valid:bool,errors:list<string>,metadata:array} */
+    public function inspectRegisteredPlugin(object $plugin): array
+    {
+        $folder = $plugin->foldername ?? '';
+        $format = ($plugin->format ?? null) === 'phar' ? 'phar' : 'folder';
+
+        return $this->inspectManifest(is_string($folder) ? $folder : '', $format);
+    }
+
+    /** @return array{valid:bool,errors:list<string>,metadata:array} */
+    private function inspectManifest(string $folder, ?string $format): array
+    {
         $errors = [];
         if ($folder === '' || basename($folder) !== $folder || !preg_match('/^[a-zA-Z0-9_.-]{1,100}$/', $folder)) {
             return ['valid' => false, 'errors' => ['The plugin folder name is invalid.'], 'metadata' => []];
@@ -32,13 +47,9 @@ class PluginPreflight
             return ['valid' => false, 'errors' => ['The plugin directory is missing or outside Leantime plugin directory.'], 'metadata' => []];
         }
 
-        $composerPath = realpath($pluginPath.DIRECTORY_SEPARATOR.'composer.json');
-        if ($composerPath === false || !is_file($composerPath) || !str_starts_with($composerPath, $pluginPath.DIRECTORY_SEPARATOR)) {
-            $archive = realpath($pluginPath.DIRECTORY_SEPARATOR.$folder.'.phar');
-            if ($archive === false || !is_file($archive) || !str_starts_with($archive, $pluginPath.DIRECTORY_SEPARATOR)) {
-                return ['valid' => false, 'errors' => ['composer.json was not found in the plugin folder or archive.'], 'metadata' => []];
-            }
-            $composerPath = 'phar://'.$archive.DIRECTORY_SEPARATOR.'composer.json';
+        $composerPath = PluginComposerMetadata::path($pluginPath, $folder, $format);
+        if ($composerPath === null) {
+            return ['valid' => false, 'errors' => ['composer.json was not found in the plugin folder or archive.'], 'metadata' => []];
         }
 
         try {
@@ -50,13 +61,15 @@ class PluginPreflight
             return ['valid' => false, 'errors' => ['composer.json could not be read.'], 'metadata' => []];
         }
         try {
-            $metadata = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+            $composer = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
             return ['valid' => false, 'errors' => ['composer.json is not valid JSON.'], 'metadata' => []];
         }
-        if (!is_array($metadata)) {
+        if (! $composer instanceof \stdClass) {
             return ['valid' => false, 'errors' => ['composer.json must contain a JSON object.'], 'metadata' => []];
         }
+        // Preserve the associative metadata returned by inspect() for its callers.
+        $metadata = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
 
         foreach (['name', 'description', 'version', 'homepage'] as $field) {
             if (!array_key_exists($field, $metadata) || !is_string($metadata[$field])) {
@@ -75,24 +88,7 @@ class PluginPreflight
             }
         }
 
-        if (!array_key_exists('authors', $metadata) || !is_array($metadata['authors'])) {
-            $errors[] = 'Add an authors array to composer.json (it may be empty).';
-        } else {
-            foreach ($metadata['authors'] as $index => $author) {
-                if (!is_array($author)) {
-                    $errors[] = sprintf('Author entry %d must be an object.', $index + 1);
-                    continue;
-                }
-                if (!is_string($author['name'] ?? null) || trim($author['name']) === '') {
-                    $errors[] = sprintf('Author entry %d needs a non-empty name.', $index + 1);
-                }
-                if (!array_key_exists('email', $author) || !is_string($author['email'])) {
-                    $errors[] = sprintf('Author entry %d needs an email string (an empty string is allowed).', $index + 1);
-                } elseif (trim($author['email']) !== '' && filter_var(trim($author['email']), FILTER_VALIDATE_EMAIL) === false) {
-                    $errors[] = sprintf('Author entry %d has an invalid email address.', $index + 1);
-                }
-            }
-        }
+        $errors = array_merge($errors, PluginComposerMetadata::authorErrors($composer->authors ?? null));
 
         return ['valid' => $errors === [], 'errors' => array_values(array_unique($errors)), 'metadata' => $metadata];
     }
@@ -180,7 +176,7 @@ class PluginPreflight
             if (!is_object($plugin) || !empty($plugin->enabled) || !isset($plugin->id) || !is_string($plugin->foldername ?? null)) {
                 continue;
             }
-            $checks[(string) $plugin->id] = $this->inspect($plugin->foldername);
+            $checks[(string) $plugin->id] = $this->inspectRegisteredPlugin($plugin);
         }
         return $checks;
     }

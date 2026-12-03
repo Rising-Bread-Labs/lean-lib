@@ -25,14 +25,16 @@
         const stash = root.querySelector('[data-company-widget-stash]');
         const detailsPanel = panels.get('details');
         const detailsForm = detailsPanel && detailsPanel.querySelector('form input[name="saveSettings"]')?.closest('form');
+        const detailWidgets = [];
         const sectionIds = [
             'company.details.profile',
             'company.details.defaults',
             'company.details.notifications',
             'company.details.notificationRelevance'
         ];
-        if (detailsForm) {
+        if (detailsForm && stash) {
             if (!detailsForm.id) detailsForm.id = 'leantimelib-company-settings-form';
+            const nativeControls = new Set(detailsForm.elements);
             const headings = Array.from(detailsForm.querySelectorAll(':scope > h4.widgettitle'));
             headings.forEach((heading, index) => {
                 const id = sectionIds[index];
@@ -47,11 +49,14 @@
                     widget.appendChild(node);
                     node = next;
                 }
-                widget.querySelectorAll('input, select, textarea, button').forEach((control) => control.setAttribute('form', detailsForm.id));
-                if (stash) stash.appendChild(widget);
+                widget.querySelectorAll('input, select, textarea, button, fieldset, object, output').forEach((control) => {
+                    if (nativeControls.has(control)) control.setAttribute('form', detailsForm.id);
+                });
+                stash.appendChild(widget);
+                detailWidgets.push(widget);
             });
             const saveButton = detailsForm.querySelector('#saveBtn');
-            if (saveButton && stash && !root.querySelector('[data-company-live-widget="company.details.save"]')) {
+            if (saveButton && !root.querySelector('[data-company-live-widget="company.details.save"]')) {
                 const widget = document.createElement('div');
                 widget.dataset.companyLiveWidget = 'company.details.save';
                 saveButton.setAttribute('form', detailsForm.id);
@@ -97,11 +102,33 @@
                 });
             });
         });
+        // Leantime saves company details as one form. Keep parked settings in
+        // its payload so saving visible settings preserves their current values.
+        detailWidgets.forEach((widget) => {
+            if (widget.parentElement !== stash) return;
+            widget.hidden = true;
+            detailsForm.appendChild(widget);
+        });
         if (stash) stash.remove();
         root.dataset.leantimelibCompanyLayoutApplied = '1';
         if (window.jQuery) {
             try {
                 const tabs = window.jQuery(root);
+                let restoringHistory = false;
+                const selectTabFromLocation = function (preserveHash) {
+                    if (!root.isConnected) return;
+                    const activeHash = window.location.hash.replace(/^#/, '');
+                    const selectedTab = panels.has(activeHash) ? activeHash : ((layout.tabs || [])[0] || 'details');
+                    const selectedIndex = Array.from(list.children).filter((item) => !item.hidden).findIndex((item) => item.querySelector('a[href="#' + CSS.escape(selectedTab) + '"]'));
+                    if (selectedIndex < 0 || selectedIndex === tabs.tabs('option', 'active')) return;
+
+                    restoringHistory = preserveHash;
+                    try {
+                        tabs.tabs('option', 'active', selectedIndex);
+                    } finally {
+                        restoringHistory = false;
+                    }
+                };
                 const configureTabs = function () {
                     if (!tabs.data('ui-tabs')) return;
                     tabs.tabs('refresh');
@@ -112,19 +139,19 @@
                         // widget exists instead of silently missing initialization.
                         tabs.tabs('option', 'activate', function (event, ui) {
                             const panelId = ui && ui.newPanel && ui.newPanel.attr('id');
-                            if (!panelId || !panels.has(panelId)) return;
+                            if (restoringHistory || !panelId || !panels.has(panelId)) return;
 
                             const hash = '#' + panelId;
                             if (window.location.hash !== hash) {
                                 window.history.replaceState(null, '', window.location.pathname + window.location.search + hash);
                             }
                         });
+                        const restoreTab = () => selectTabFromLocation(true);
+                        window.addEventListener('popstate', restoreTab);
+                        window.addEventListener('hashchange', restoreTab);
                         root.dataset.leantimelibCompanyHashHandler = '1';
                     }
-                    const activeHash = window.location.hash.replace(/^#/, '');
-                    const selectedTab = panels.has(activeHash) ? activeHash : ((layout.tabs || [])[0] || 'details');
-                    const selectedIndex = Array.from(list.children).filter((item) => !item.hidden).findIndex((item) => item.querySelector('a[href="#' + CSS.escape(selectedTab) + '"]'));
-                    if (selectedIndex >= 0) tabs.tabs('option', 'active', selectedIndex);
+                    selectTabFromLocation(false);
                 };
 
                 if (tabs.data('ui-tabs')) {

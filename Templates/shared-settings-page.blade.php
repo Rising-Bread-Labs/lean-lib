@@ -1,4 +1,4 @@
-<section class="leantimelib-shared-settings {{ $definition['sectionClass'] }}" data-settings-api-version="2">
+<section class="leantimelib-shared-settings {{ $definition['sectionClass'] }}" data-settings-api-version="{{ $apiVersion }}">
     <header class="leantimelib-shared-settings__header {{ $definition['headerClass'] }}">
         <div class="leantimelib-shared-settings__header-copy {{ $definition['headerCopyClass'] }}">
             <h1>{{ $definition['title'] }}</h1>

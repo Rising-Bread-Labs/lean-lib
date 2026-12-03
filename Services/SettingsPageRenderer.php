@@ -39,6 +39,7 @@ class SettingsPageRenderer
 
         return view()->file(__DIR__.'/../Templates/shared-settings-page.blade.php', [
             'definition' => $normalized,
+            'apiVersion' => self::API_VERSION,
             'pluginMetadataHtml' => $metadataHtml,
             'values' => $values,
             'errors' => $errors,
