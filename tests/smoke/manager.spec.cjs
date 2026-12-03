@@ -121,6 +121,8 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
         await expect(page.locator('[data-settings-api-version]')).toBeVisible();
         await expect(page.locator('[data-gui-surface]')).toHaveCount(3);
         await expect(page.locator('[data-gui-surface-selector]')).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Refresh metadata', exact: true }))
+            .toHaveAttribute('data-endpoint', /\/LeanLib\/plugins\/check-for-updates$/);
     });
 
     await test.step('check direct links, reload, keyboard selection, Back and Forward', async () => {
