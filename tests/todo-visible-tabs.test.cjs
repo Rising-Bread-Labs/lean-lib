@@ -102,3 +102,39 @@ test('available tabs keep their saved order and the current tab stays active', a
         savedOrder: order,
     });
 });
+
+test('modals from separate mutation batches are all applied on the pending frame', async (context) => {
+    const page = await browser.newPage();
+    context.after(() => page.close());
+    await page.setContent('<main></main>');
+    await page.evaluate(() => {
+        window.fixtureFrames = [];
+        window.requestAnimationFrame = (callback) => window.fixtureFrames.push(callback);
+    });
+    await page.addScriptTag({ path: adapter });
+
+    const modal = `
+        <div class="ticketTabs">
+            <ul>
+                <li><a href="#ticketdetails">Details</a></li>
+                <li class="leantimelib-todo-layout-order" data-layout='{"tabs":["ticketdetails"],"fields":{"main":["headline"]}}' hidden></li>
+            </ul>
+            ${details}
+        </div>`;
+    for (const id of ['first', 'second']) {
+        await page.evaluate(({ id, modal }) => {
+            document.querySelector('main').insertAdjacentHTML('beforeend', `<section id="${id}">${modal}</section>`);
+        }, { id, modal });
+    }
+
+    const frames = await page.evaluate(() => {
+        const callbacks = window.fixtureFrames.splice(0);
+        callbacks.forEach((callback) => callback());
+        return callbacks.length;
+    });
+    assert.equal(frames, 1);
+    for (const id of ['first', 'second']) {
+        const field = page.locator(`#${id} [data-leantimelib-field-zone="main"] input[name="headline"]`);
+        assert.equal(await field.count(), 1, `${id} modal layout was applied`);
+    }
+});

@@ -128,6 +128,7 @@ test('recovery preview stays temporary until Details is explicitly restored', as
         assert.deepEqual(await ids(page, visible), ['ticketdetails']);
 
         if (project) {
+            await page.locator('[data-project-layout-save]:enabled').waitFor();
             await page.getByRole('button', { name: 'Save project layout' }).press('Enter');
             assert.deepEqual(await page.evaluate(() => JSON.parse(window.requests[1]).tabs.visible), ['ticketdetails']);
         } else {

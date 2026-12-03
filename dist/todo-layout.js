@@ -2,6 +2,7 @@
     'use strict';
 
     const selector = '.ticketTabs';
+    const pendingContainers = new Set();
     let scheduled = false;
     const nativeFields = {
         headline: '[name="headline"]', status: '#status-select', priority: '#priority', effort: '#storypoints',
@@ -399,13 +400,16 @@
     }
 
     function scheduleApply(nodes) {
-        const containers = new Set();
-        nodes.forEach((node) => collect(node, containers));
-        if (!containers.size || scheduled) return;
+        nodes.forEach((node) => collect(node, pendingContainers));
+        if (!pendingContainers.size || scheduled) return;
         scheduled = true;
         window.requestAnimationFrame(() => {
             scheduled = false;
-            containers.forEach(apply);
+            const containers = Array.from(pendingContainers);
+            pendingContainers.clear();
+            containers.forEach((container) => {
+                if (container.isConnected) apply(container);
+            });
         });
     }
 
