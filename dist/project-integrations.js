@@ -3,6 +3,23 @@
 
     const heading = '<header class="leantimelib-integrations-heading"><h3>leantime lib — project integrations</h3><p>Project integration settings provided by enabled Leantime plugins.</p></header>';
     const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+    let projectChangePending = false;
+
+    function beginProjectChange() {
+        if (projectChangePending) return null;
+        projectChangePending = true;
+
+        // Either editor can reload this page, so lock both sets of write controls.
+        const controls = Array.from(document.querySelectorAll([
+            '[data-project-layout-save]', '[data-project-layout-reset]', '[data-project-layout-toggle]',
+            '[data-project-integration-order-save]', '[data-project-integration-order-reset]', '[data-project-integration-order-toggle]'
+        ].join(', '))).filter((control) => !control.disabled);
+        controls.forEach((control) => { control.disabled = true; });
+        return function finishProjectChange() {
+            controls.forEach((control) => { control.disabled = false; });
+            projectChangePending = false;
+        };
+    }
 
     function installGuiSurfaceSelector(root) {
         const selector = root.querySelector('[data-gui-surface-selector]');
@@ -153,9 +170,9 @@
     }
 
     async function saveProjectLayout(control, reset) {
+        const finish = beginProjectChange();
+        if (!finish) return;
         const status = control.querySelector('[data-project-layout-status]');
-        const buttons = control.querySelectorAll('[data-project-layout-save], [data-project-layout-reset]');
-        buttons.forEach((button) => { button.disabled = true; });
         if (status) status.textContent = reset ? 'Restoring instance defaults…' : 'Saving project layout…';
         try {
             const tabs = getProjectState(control, 'tabs', 'tabs');
@@ -173,8 +190,14 @@
                     : '';
                 throw new Error([result.error || result.message || 'Could not save this project layout.', details].filter(Boolean).join(' '));
             }
-            if (reset) window.location.reload();
-            else if (status) status.textContent = 'Project To-do layout saved.';
+            if (reset) {
+                window.location.reload();
+                return;
+            }
+
+            const resetButton = control.querySelector('[data-project-layout-reset]');
+            if (resetButton) resetButton.disabled = false;
+            if (status) status.textContent = 'Project To-do layout saved.';
         } catch (error) {
             if (status) status.textContent = error.message;
             if (reset) {
@@ -184,15 +207,14 @@
                 if (editor) editor.hidden = false;
             }
             console.error('[LeanLib project layout]', error);
-        } finally {
-            buttons.forEach((button) => { button.disabled = false; });
         }
+        finish();
     }
 
     async function saveProjectPanelOrder(control, useDefault) {
+        const finish = beginProjectChange();
+        if (!finish) return;
         const status = control.querySelector('[data-project-integration-order-status]');
-        const buttons = control.querySelectorAll('[data-project-integration-order-save], [data-project-integration-order-reset]');
-        buttons.forEach((button) => { button.disabled = true; });
         if (status) status.textContent = useDefault ? 'Restoring instance order…' : 'Saving project order…';
         try {
             const order = Array.from(control.querySelectorAll('[data-project-integration-item]')).map((item) => item.dataset.projectIntegrationItem);
@@ -208,8 +230,8 @@
             if (status) status.textContent = error.message;
             const toggle = control.querySelector('[data-project-integration-order-toggle]');
             if (toggle && useDefault) toggle.checked = true;
-            buttons.forEach((button) => { button.disabled = false; });
             console.error('[LeanLib project integration order]', error);
+            finish();
         }
     }
 
