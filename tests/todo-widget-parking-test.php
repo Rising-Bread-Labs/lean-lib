@@ -2,34 +2,6 @@
 
 declare(strict_types=1);
 
-namespace Leantime\Core\Events {
-    class EventDispatcher
-    {
-        public static bool $reviewTabEnabled = true;
-
-        public static function dispatch_filter(string $hook, array $entries, array $context, string $namespace): array
-        {
-            if ($hook === 'plugins.leantimelib.gui.todo.widgets') {
-                $entries[] = [
-                    'id' => 'example.summary',
-                    'label' => 'Summary',
-                    'tab' => 'files',
-                    'render' => static fn (): string => '<p>Summary</p>',
-                ];
-            }
-            if ($hook === 'plugins.leantimelib.todo.detail.tabs' && self::$reviewTabEnabled) {
-                $entries[] = [
-                    'id' => 'example-review',
-                    'label' => 'Review',
-                    'render' => static fn (): string => '<p>Review</p>',
-                ];
-            }
-
-            return $entries;
-        }
-    }
-}
-
 namespace Leantime\Domain\Setting\Services {
     class Setting
     {
@@ -54,7 +26,6 @@ namespace Leantime\Domain\Setting\Services {
 }
 
 namespace {
-    use Leantime\Core\Events\EventDispatcher;
     use Leantime\Domain\Setting\Services\Setting;
     use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoLayoutEditor;
@@ -63,9 +34,18 @@ namespace {
     use Leantime\Plugins\LeanLib\Services\TodoTabRegistry;
     use Leantime\Plugins\LeanLib\Services\TodoWidgetRegistry;
 
-    foreach (['TodoFieldRegistry', 'TodoLayoutEditor', 'TodoSectionRegistry', 'TodoSidebarSectionRegistry', 'TodoTabRegistry', 'TodoWidgetRegistry'] as $service) {
-        require __DIR__.'/../Services/'.$service.'.php';
-    }
+    require __DIR__.'/fixtures/provider-hook-runtime.php';
+
+    $reviewTabEnabled = true;
+    registerFilter(TodoTabRegistry::FILTER, 10, static function (array $entries) use (&$reviewTabEnabled): array {
+        if ($reviewTabEnabled) {
+            $entries[] = ['id' => 'example-review', 'label' => 'Review', 'render' => static fn (): string => '<p>Review</p>'];
+        }
+        return $entries;
+    });
+    registerFilter('leantime.'.TodoWidgetRegistry::FILTER, 10, static fn (array $entries): array => [...$entries,
+        ['id' => 'example.summary', 'label' => 'Summary', 'tab' => 'files', 'render' => static fn (): string => '<p>Summary</p>'],
+    ]);
 
     define('BASE_URL', 'http://localhost');
 
@@ -171,7 +151,7 @@ namespace {
     check($tabs->setProjectLayout(44, $order, ['example-review']), 'A project may use only a provider tab.');
     $tabKey = 'projectsettings.44.leantimelib.todo.detail.tabLayout';
     $savedTabs = $settings->getSetting($tabKey);
-    EventDispatcher::$reviewTabEnabled = false;
+    $reviewTabEnabled = false;
     $ticket = (object) ['projectId' => 44];
     ob_start();
     try {
@@ -183,7 +163,7 @@ namespace {
     check(str_contains($headers, '&quot;tabs&quot;:[&quot;ticketdetails&quot;]'), 'The live adapter must receive the native fallback after the provider disappears.');
     check(renderedTabs($editor->renderProjectControls(44, true), 'tabs') === ['ticketdetails'], 'The editor must also offer the native fallback.');
     check($settings->getSetting($tabKey) === $savedTabs, 'Recovery must preserve the original tab layout on disk.');
-    EventDispatcher::$reviewTabEnabled = true;
+    $reviewTabEnabled = true;
     check(array_column($tabs->getTabs($ticket), 'id') === ['example-review'], 'Returning providers must recover their saved visibility.');
 
     echo "To-do tab and widget parking and inheritance passed.\n";

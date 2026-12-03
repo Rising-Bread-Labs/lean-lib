@@ -3,7 +3,6 @@
 namespace Leantime\Plugins\LeanLib\Services;
 
 use Illuminate\Support\Facades\Log;
-use Leantime\Core\Events\EventDispatcher;
 use Leantime\Domain\Setting\Services\Setting as SettingService;
 use RuntimeException;
 use Throwable;
@@ -51,14 +50,14 @@ class TodoSectionRegistry
     }
 
     /** @return array<int, array{id:string,label:string,icon:string,order:int,render:callable,builtin:bool}> */
-    public function getSections(mixed $ticket = null, array $params = [], bool $includeDisabled = false): array
+    public function getSections(mixed $ticket = null, array $params = [], bool $includeDisabled = false, ?TodoProviderDiscovery $discovery = null): array
     {
-        $sections = EventDispatcher::dispatch_filter('plugins.leantimelib.todo.detail.sections', [], ['ticket' => $ticket] + $params, 'leantime');
-        if (! is_array($sections)) {
-            Log::error('Leantime Library received an invalid To-do section contribution list.');
-            $sections = [];
-        }
+        $collection = ($discovery ?? new TodoProviderDiscovery())->sections($ticket, $params);
+        return $this->resolveSections($collection['entries'], $ticket, $params, $includeDisabled);
+    }
 
+    private function resolveSections(array $sections, mixed $ticket, array $params, bool $includeDisabled): array
+    {
         $normalized = [];
         // Sidebar headers use a Library-owned ID prefix in this shared widget namespace.
         $seen = array_fill_keys(TodoFieldRegistry::reservedWidgetIds(), true);
@@ -144,9 +143,11 @@ class TodoSectionRegistry
     }
 
     /** @return array{enabled:bool,defaultEnabled:bool,overridden:bool}|null */
-    public function setProjectSectionVisibility(int $projectId, string $sectionId, ?bool $enabled): ?array
+    public function setProjectSectionVisibility(int $projectId, string $sectionId, ?bool $enabled, ?TodoProviderDiscovery $discovery = null): ?array
     {
-        $available = array_column($this->getSections(null, [], true), null, 'id');
+        $sections = $this->sectionsForSave($discovery);
+        if ($sections === null) return null;
+        $available = array_column($sections, null, 'id');
         $section = $available[$sectionId] ?? null;
         if ($projectId < 1 || ! is_array($section) || $section['builtin']) return null;
 
@@ -177,13 +178,17 @@ class TodoSectionRegistry
 
     public function saveOrder(array $requestedOrder): bool
     {
-        $availableIds = array_column($this->getSections(null, [], true), 'id');
+        $sections = $this->sectionsForSave(null);
+        if ($sections === null) return false;
+        $availableIds = array_column($sections, 'id');
         return $this->settings->saveSetting(self::ORDER_SETTING, json_encode($this->normalizeOrder($requestedOrder, $availableIds), JSON_THROW_ON_ERROR));
     }
 
-    public function saveEnabled(array $enabledIds): bool
+    public function saveEnabled(array $enabledIds, ?TodoProviderDiscovery $discovery = null): bool
     {
-        $availableIds = array_column($this->getSections(null, [], true), 'id');
+        $sections = $this->sectionsForSave($discovery);
+        if ($sections === null) return false;
+        $availableIds = array_column($sections, 'id');
         $enabledIds = array_values(array_intersect($availableIds, array_filter($enabledIds, 'is_string')));
         return $this->settings->saveSetting(self::DISABLED_SETTING, json_encode(array_values(array_diff($availableIds, $enabledIds)), JSON_THROW_ON_ERROR));
     }
@@ -191,7 +196,8 @@ class TodoSectionRegistry
     public function setProjectLayout(int $projectId, array $requestedOrder, array $visibleIds): bool
     {
         if ($projectId < 1) return false;
-        $sections = $this->getSections(null, [], true);
+        $sections = $this->sectionsForSave(null);
+        if ($sections === null) return false;
         $available = array_column($sections, 'id');
         $order = $this->normalizeOrder($requestedOrder, $available);
         $defaults = array_column($sections, 'id');
@@ -210,6 +216,12 @@ class TodoSectionRegistry
         if ($overrides === []) $this->settings->deleteSetting($key);
         else if (! $this->settings->saveSetting($key, json_encode($overrides, JSON_THROW_ON_ERROR))) return false;
         return true;
+    }
+
+    private function sectionsForSave(?TodoProviderDiscovery $discovery): ?array
+    {
+        $collection = ($discovery ?? new TodoProviderDiscovery())->sections();
+        return $collection['complete'] ? $this->resolveSections($collection['entries'], null, [], true) : null;
     }
 
     public function resetProjectLayout(int $projectId): void

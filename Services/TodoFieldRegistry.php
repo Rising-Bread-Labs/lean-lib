@@ -39,10 +39,10 @@ class TodoFieldRegistry
 
     public function __construct(private SettingService $settings, private TodoSidebarSectionRegistry $sidebarSections) {}
 
-    public function fields(?int $projectId = null): array
+    public function fields(?int $projectId = null, ?TodoProviderDiscovery $discovery = null): array
     {
         $fields = self::FIELDS;
-        foreach (app(TodoSectionRegistry::class)->getSections(null, ['projectId' => $projectId ?? 0], true) as $section) {
+        foreach (app(TodoSectionRegistry::class)->getSections(null, ['projectId' => $projectId ?? 0], true, $discovery) as $section) {
             $fields[$section['id']] = [
                 'label' => $section['label'], 'icon' => $section['icon'], 'zone' => 'sidebar',
                 'kind' => 'sections', 'enabled' => $section['enabled'], 'defaultEnabled' => $section['defaultEnabled'],
@@ -176,9 +176,11 @@ class TodoFieldRegistry
         return $layout;
     }
 
-    public function saveLayout(array $layout, ?int $projectId = null): bool
+    public function saveLayout(array $layout, ?int $projectId = null, ?TodoProviderDiscovery $discovery = null): bool
     {
-        $available = $this->fields($projectId);
+        $discovery ??= new TodoProviderDiscovery();
+        if (! $discovery->sections(null, ['projectId' => $projectId ?? 0])['complete']) return false;
+        $available = $this->fields($projectId, $discovery);
         $zones = ['main', 'sidebar', 'auxiliary', 'hidden'];
         $normalized = array_fill_keys($zones, []);
         foreach ($zones as $zone) {
@@ -226,7 +228,7 @@ class TodoFieldRegistry
         if (! $projectId) {
             $sectionIds = array_keys(array_filter($available, static fn (array $field): bool => ($field['kind'] ?? '') === 'sections'));
             $enabledSectionIds = array_values(array_intersect($sectionIds, array_merge($normalized['main'], $normalized['sidebar'])));
-            if (! app(TodoSectionRegistry::class)->saveEnabled($enabledSectionIds)) return false;
+            if (! app(TodoSectionRegistry::class)->saveEnabled($enabledSectionIds, $discovery)) return false;
         }
         if ($projectId && $projectId > 0) {
             $key = 'projectsettings.'.$projectId.self::PROJECT_SUFFIX;

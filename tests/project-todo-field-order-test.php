@@ -5,6 +5,22 @@ declare(strict_types=1);
 namespace Leantime\Core\Events {
     class EventDispatcher
     {
+        public static function getFilterRegistry(): array
+        {
+            return [
+                'leantime.plugins.leantimelib.todo.detail.sections',
+                'leantime.plugins.leantimelib.gui.todo.widgets',
+            ];
+        }
+
+        public static function findEventListeners(string $hook, array $registry): array
+        {
+            if (! in_array($hook, $registry, true)) return [];
+            return [['priority' => 10, 'listener' => static fn (array $entries, array $context): array => self::dispatch_filter(
+                substr($hook, strlen('leantime.')), $entries, $context, 'leantime'
+            )]];
+        }
+
         public static function dispatch_filter(string $hook, array $entries, array $context, string $namespace): array
         {
             if ($hook === 'plugins.leantimelib.todo.detail.sections' && ($context['projectId'] ?? 0) === 42) {
@@ -12,6 +28,13 @@ namespace Leantime\Core\Events {
             }
             return $entries;
         }
+    }
+}
+
+namespace Leantime\Core\Controller {
+    class Frontcontroller
+    {
+        public static function getCurrentRoute(): string { return 'LeanLib.projectIntegrations'; }
     }
 }
 
