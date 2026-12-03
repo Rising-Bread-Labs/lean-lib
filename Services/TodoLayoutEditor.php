@@ -22,9 +22,9 @@ class TodoLayoutEditor
     private function renderWorkspace(?int $projectId, bool $canEdit): string
     {
         $global = $projectId === null;
-        $layout = $this->fields->getLayout($projectId);
         $allTabs = $this->tabs->getTabs(null, true, $projectId);
         $tabWidgets = $this->tabs->getTabWidgets($projectId);
+        $layout = $this->fields->getRenderedLayout($projectId, $tabWidgets);
         $contentWidgetLayout = $this->contentWidgets->layout(null, $projectId);
         $sectionDefinitions = $this->sidebarSections->definitions();
         $sectionMap = array_column($sectionDefinitions, null, 'id');
@@ -66,7 +66,7 @@ class TodoLayoutEditor
         $groupedIds = [];
         foreach ($layout['groups'] as $sectionId => $children) foreach ($children as $childId) $groupedIds[$childId] = $sectionId;
         $tabPanels = [
-            'ticketdetails' => $this->renderTodoDetailsPreview($layout, $global, $canEdit, $sectionMap, $groupedIds, $tabWidgets['ticketdetails'] ?? null),
+            'ticketdetails' => $this->renderTodoDetailsPreview($layout, $global, $canEdit, $sectionMap, $groupedIds),
             'files' => '<div class="lt-library-preview-native">Attachment upload, file list, and file actions. Leantime owns this tab’s component layout.</div>',
             'timesheet' => '<div class="lt-library-preview-native">Time entry form, logged time, and timer controls. Leantime owns this tab’s component layout.</div>',
         ];
@@ -98,8 +98,7 @@ class TodoLayoutEditor
         }
         if ($global) $html .= '<div hidden data-todo-content-widget-inputs></div>';
         if ($global) $html .= '<input type="hidden" name="tabWidgetsActive" data-todo-active-tab value="'.$this->e($activePreviewTab).'">';
-        $detailWidgets = $tabWidgets['ticketdetails'] ?? array_merge($layout['main'], $layout['sidebar'], $layout['auxiliary']);
-        $detailWidgets = array_values(array_diff($detailWidgets, $layout['hidden']));
+        $detailWidgets = array_merge($layout['main'], $layout['sidebar'], $layout['auxiliary']);
         foreach ($detailWidgets as $widgetId) $html .= '<input type="hidden" name="tabWidgets[ticketdetails][]" value="'.$this->e($widgetId).'" data-todo-tab-widget-input="ticketdetails">';
         if (! $global && $canEdit) $html .= '<div class="lt-library-layout-editor__actions"><button type="button" class="btn btn-primary" data-project-layout-save>Save project layout</button></div>';
         $html .= '</div></section>';
@@ -139,24 +138,16 @@ class TodoLayoutEditor
             .($canEdit ? '<button type="button" data-todo-content-park>'.($parked ? '+' : '×').'</button>' : '').'</li>';
     }
 
-    private function renderTodoDetailsPreview(array $layout, bool $global, bool $canEdit, array $sectionMap, array $groupedIds, ?array $orderedWidgets = null): string
+    private function renderTodoDetailsPreview(array $layout, bool $global, bool $canEdit, array $sectionMap, array $groupedIds): string
     {
-        $main = is_array($orderedWidgets) ? array_values(array_intersect($orderedWidgets, $layout['main'])) : $layout['main'];
-        $sidebar = is_array($orderedWidgets) ? array_values(array_intersect($orderedWidgets, $layout['sidebar'])) : $layout['sidebar'];
-        $auxiliary = is_array($orderedWidgets) ? array_values(array_intersect($orderedWidgets, $layout['auxiliary'])) : $layout['auxiliary'];
-        if (is_array($orderedWidgets)) {
-            $ranks = array_flip($orderedWidgets);
-            foreach ([$main, $sidebar, $auxiliary] as &$orderedIds) usort($orderedIds, static fn ($left, $right) => ($ranks[$left] ?? PHP_INT_MAX) <=> ($ranks[$right] ?? PHP_INT_MAX));
-            unset($orderedIds);
-        }
         $html = '<div class="lt-library-ticket__body"><div class="lt-library-ticket__main"><ol class="lt-library-zone lt-library-ticket__main-zone" data-library-zone="main">';
-        foreach ($main as $id) $html .= $this->fieldWidget($id, 'main', $global, $canEdit, null, 'ticketdetails');
+        foreach ($layout['main'] as $id) $html .= $this->fieldWidget($id, 'main', $global, $canEdit, null, 'ticketdetails');
         $html .= '</ol><div class="lt-library-ticket__actions" aria-label="To-do save controls"><button type="button" class="btn btn-primary" disabled>Save</button> <button type="button" class="btn btn-default" disabled>Save &amp; Close</button></div><section class="lt-library-ticket__auxiliary"><ol class="lt-library-zone" data-library-zone="auxiliary">';
-        foreach ($auxiliary as $id) $html .= $this->fieldWidget($id, 'auxiliary', $global, $canEdit, null, 'ticketdetails');
+        foreach ($layout['auxiliary'] as $id) $html .= $this->fieldWidget($id, 'auxiliary', $global, $canEdit, null, 'ticketdetails');
         $html .= '</ol></section></div><aside class="lt-library-ticket__sidebar"><div class="lt-library-sidebar-units lt-library-zone" data-library-zone="sidebar">';
-        foreach ($sidebar as $id) {
+        foreach ($layout['sidebar'] as $id) {
             if (isset($sectionMap[$id])) {
-                $children = array_values(array_intersect($layout['sidebar'], $layout['groups'][$id] ?? []));
+                $children = array_values(array_intersect($layout['groups'][$id] ?? [], $layout['sidebar']));
                 $html .= $this->sidebarSectionWidget($sectionMap[$id], $children, 'sidebar', $global, $canEdit, 'ticketdetails');
                 continue;
             }

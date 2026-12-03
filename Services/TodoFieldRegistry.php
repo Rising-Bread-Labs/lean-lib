@@ -63,6 +63,12 @@ class TodoFieldRegistry
         $saved = $projectId && $projectId > 0 ? $this->readLayout('projectsettings.'.$projectId.self::PROJECT_SUFFIX) : null;
         $saved ??= $this->readLayout(self::SETTING) ?? [];
         $available = $this->fields($projectId);
+
+        return $this->layoutForFields($saved, $available);
+    }
+
+    private function layoutForFields(array $saved, array $available): array
+    {
         $zones = ['main', 'sidebar', 'auxiliary', 'hidden'];
         $layout = array_fill_keys($zones, []);
         foreach ($zones as $zone) {
@@ -138,6 +144,38 @@ class TodoFieldRegistry
         return is_array($decoded) ? $decoded : null;
     }
 
+    public function getRenderedLayout(?int $projectId, array $tabWidgets): array
+    {
+        $layout = $this->getLayout($projectId);
+        // Explicit project fields already define their placement and order.
+        if ($projectId !== null && $this->hasProjectOverride($projectId)) return $layout;
+
+        return $this->withLegacyWidgetOrder($layout, $tabWidgets);
+    }
+
+    private function withLegacyWidgetOrder(array $layout, array $tabWidgets): array
+    {
+        $legacyOrder = $tabWidgets['ticketdetails'] ?? null;
+        if (!is_array($legacyOrder)) return $layout;
+
+        $ranks = array_flip(array_filter($legacyOrder, 'is_string'));
+        foreach (['main', 'sidebar', 'auxiliary'] as $zone) {
+            usort($layout[$zone], static fn ($left, $right) => ($ranks[$left] ?? PHP_INT_MAX) <=> ($ranks[$right] ?? PHP_INT_MAX));
+        }
+
+        return $layout;
+    }
+
+    private function comparableLayout(array $layout): array
+    {
+        // The editor flattens sidebar groups on save. Their children have a separate order.
+        $grouped = array_merge(...array_values($layout['groups']));
+        $layout['sidebar'] = array_values(array_diff($layout['sidebar'], $grouped));
+        ksort($layout['groups']);
+
+        return $layout;
+    }
+
     public function saveLayout(array $layout, ?int $projectId = null): bool
     {
         $available = $this->fields($projectId);
@@ -192,8 +230,12 @@ class TodoFieldRegistry
         }
         if ($projectId && $projectId > 0) {
             $key = 'projectsettings.'.$projectId.self::PROJECT_SUFFIX;
-            $defaultLayout = $this->getLayout();
-            if ($normalized === $defaultLayout) {
+            $inheritedWidgets = app(TodoTabRegistry::class)->getTabWidgets($projectId);
+            $instanceValue = $this->settings->getSetting(self::SETTING, null);
+            $instance = is_string($instanceValue) ? json_decode($instanceValue, true) : null;
+            $inherited = $this->layoutForFields(is_array($instance) ? $instance : [], $available);
+            $defaultLayout = $this->withLegacyWidgetOrder($inherited, $inheritedWidgets);
+            if ($this->comparableLayout($normalized) === $this->comparableLayout($defaultLayout)) {
                 $this->settings->deleteSetting($key);
                 return true;
             }
