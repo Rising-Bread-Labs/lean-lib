@@ -57,7 +57,7 @@ async function applyLayout(page, widgets) {
     await page.locator('form:has([name="saveSettings"])').evaluate((form) => {
         form.addEventListener('submit', (event) => {
             event.preventDefault();
-            form.dataset.submitted = JSON.stringify(Object.fromEntries(new FormData(form, event.submitter)));
+            form.dataset.submitted = JSON.stringify(Object.fromEntries(new FormData(form)));
         });
     });
 }
