@@ -17,6 +17,21 @@ class PluginPreflight
      */
     public function inspect(string $folder): array
     {
+        return $this->inspectManifest($folder, null);
+    }
+
+    /** @return array{valid:bool,errors:list<string>,metadata:array} */
+    public function inspectRegisteredPlugin(object $plugin): array
+    {
+        $folder = $plugin->foldername ?? '';
+        $format = ($plugin->format ?? null) === 'phar' ? 'phar' : 'folder';
+
+        return $this->inspectManifest(is_string($folder) ? $folder : '', $format);
+    }
+
+    /** @return array{valid:bool,errors:list<string>,metadata:array} */
+    private function inspectManifest(string $folder, ?string $format): array
+    {
         $errors = [];
         if ($folder === '' || basename($folder) !== $folder || !preg_match('/^[a-zA-Z0-9_.-]{1,100}$/', $folder)) {
             return ['valid' => false, 'errors' => ['The plugin folder name is invalid.'], 'metadata' => []];
@@ -32,7 +47,7 @@ class PluginPreflight
             return ['valid' => false, 'errors' => ['The plugin directory is missing or outside Leantime plugin directory.'], 'metadata' => []];
         }
 
-        $composerPath = PluginComposerMetadata::path($pluginPath, $folder);
+        $composerPath = PluginComposerMetadata::path($pluginPath, $folder, $format);
         if ($composerPath === null) {
             return ['valid' => false, 'errors' => ['composer.json was not found in the plugin folder or archive.'], 'metadata' => []];
         }
@@ -161,7 +176,7 @@ class PluginPreflight
             if (!is_object($plugin) || !empty($plugin->enabled) || !isset($plugin->id) || !is_string($plugin->foldername ?? null)) {
                 continue;
             }
-            $checks[(string) $plugin->id] = $this->inspect($plugin->foldername);
+            $checks[(string) $plugin->id] = $this->inspectRegisteredPlugin($plugin);
         }
         return $checks;
     }

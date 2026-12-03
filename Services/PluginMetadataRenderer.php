@@ -6,7 +6,7 @@ namespace Leantime\Plugins\LeanLib\Services;
 final class PluginMetadataRenderer
 {
     /** @return array<string,mixed> */
-    public function fromPluginFolder(string $pluginFolder): array
+    public function fromPluginFolder(string $pluginFolder, ?string $format = null): array
     {
         if (! preg_match('/^[a-zA-Z0-9_.-]{1,100}$/', $pluginFolder)
             || basename($pluginFolder) !== $pluginFolder
@@ -16,7 +16,7 @@ final class PluginMetadataRenderer
         if ($pluginRoot === false || ! is_dir($pluginRoot)) return [];
         $pluginPath = realpath($pluginRoot.DIRECTORY_SEPARATOR.$pluginFolder);
         if ($pluginPath === false || ! str_starts_with($pluginPath, $pluginRoot.DIRECTORY_SEPARATOR)) return [];
-        $composerPath = PluginComposerMetadata::path($pluginPath, $pluginFolder);
+        $composerPath = PluginComposerMetadata::path($pluginPath, $pluginFolder, $format);
         if ($composerPath === null) return [];
 
         try {
@@ -59,7 +59,8 @@ final class PluginMetadataRenderer
     public function fromManagerPlugin(object $plugin): array
     {
         $folder = is_string($plugin->foldername ?? null) ? $plugin->foldername : null;
-        $metadata = $folder === null ? [] : $this->fromPluginFolder($folder);
+        $format = $plugin->format ?? (isset($plugin->id) ? 'folder' : null);
+        $metadata = $folder === null ? [] : $this->fromPluginFolder($folder, is_string($format) ? $format : null);
 
         // Leantime's registration license is an activation key.
         return ['pluginFolder' => $folder] + $metadata + [

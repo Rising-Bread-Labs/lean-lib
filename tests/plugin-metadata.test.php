@@ -109,7 +109,8 @@ namespace {
         $archive['composer.json'] = json_encode($package + ['authors' => $authors], JSON_THROW_ON_ERROR);
         unset($archive);
         expectSame(true, $preflight->inspect('Archive')['valid'], 'Archive preflight');
-        $installed[] = (object) ['id' => 9, 'foldername' => 'Archive', 'format' => 'phar'];
+        $archivePlugin = (object) ['id' => 9, 'foldername' => 'Archive', 'format' => 'phar'];
+        $installed[] = $archivePlugin;
 
         $presenter = new PluginMetadataRenderer();
         $manager = $presenter->fromManagerPlugin($installed[0]);
@@ -120,6 +121,15 @@ namespace {
         expectSame('MIT, BSD-3-Clause', $manager['license'], 'Public Composer license');
         expectSame($presenter->fromPluginFolder('NamedAuthor'), $presenter->fromPluginFolder('Archive'), 'Archive header parity');
         expectSame([['name' => 'Fixture Author', 'email' => null, 'homepage' => null]], $presenter->fromPluginFolder('MissingEmail')['authors'], 'Display can show an author without an email');
+
+        $loosePackage = array_replace($package, ['version' => '3.0.0', 'license' => 'Apache-2.0', 'authors' => []]);
+        file_put_contents($pluginRoot.'/Archive/composer.json', json_encode($loosePackage, JSON_THROW_ON_ERROR));
+        expectSame('3.0.0', $preflight->inspect('Archive')['metadata']['version'], 'Discovery prefers the loose manifest');
+        expectSame('3.0.0', $presenter->fromPluginFolder('Archive')['version'], 'Folder-only header prefers the loose manifest');
+        expectSame('2.0.0', $preflight->inspectRegisteredPlugin($archivePlugin)['metadata']['version'], 'Enablement preflight respects the PHAR registration');
+        expectSame('2.0.0', $preflight->checksForDisabled([$archivePlugin])[9]['metadata']['version'], 'Disabled entry uses the enablement manifest');
+        expectSame('MIT, BSD-3-Clause', $presenter->fromManagerPlugin($archivePlugin)['license'], 'Manager header respects the PHAR registration');
+        expectSame(false, $preflight->inspectRegisteredPlugin((object) ['foldername' => 'NamedAuthor', 'format' => 'phar'])['valid'], 'An absent registered PHAR cannot fall back to a loose manifest');
 
         $fallback = $presenter->fromManagerPlugin(new class {
             public string $foldername = 'MissingPackage';
