@@ -22,7 +22,7 @@ class CompanySettingsEditor
         'company.details.defaults' => ['label' => 'Default settings', 'region' => 'content', 'tab' => 'details', 'kind' => 'native', 'placement' => 'any', 'parkable' => true],
         'company.details.notifications' => ['label' => 'Default notification types', 'region' => 'content', 'tab' => 'details', 'kind' => 'native', 'placement' => 'any', 'parkable' => true],
         'company.details.notificationRelevance' => ['label' => 'Default notification relevance', 'region' => 'content', 'tab' => 'details', 'kind' => 'native', 'placement' => 'any', 'parkable' => true],
-        'company.details.save' => ['label' => 'Save company settings', 'region' => 'content', 'tab' => 'details', 'kind' => 'native', 'placement' => 'any', 'parkable' => true],
+        'company.details.save' => ['label' => 'Save company settings', 'region' => 'content', 'tab' => 'details', 'kind' => 'native', 'placement' => 'any', 'parkable' => false],
         'company.logo' => ['label' => 'Company logo', 'region' => 'sidebar', 'tab' => 'details', 'kind' => 'native', 'placement' => 'any', 'parkable' => true],
         'company.apiKeys' => ['label' => 'API keys', 'region' => 'content', 'tab' => 'apiKeys', 'kind' => 'native', 'placement' => 'any', 'parkable' => true],
         'company.integrations' => ['label' => 'Integrations page', 'region' => 'content', 'tab' => 'integrations', 'kind' => 'native', 'placement' => 'any', 'parkable' => true],
@@ -227,8 +227,10 @@ class CompanySettingsEditor
         foreach (array_keys(self::TABS) as $id) if (!in_array($id, $tabs, true)) $tabs[] = $id;
         $widgets = $this->widgetDefinitions();
         $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
-        $parked = array_values(array_intersect(array_filter($savedParked, 'is_string'), array_keys($widgets)));
-        $parkedTargets = is_array($saved['parkedTargets'] ?? null) ? $saved['parkedTargets'] : [];
+        $parkableWidgets = array_keys(array_filter($widgets, static fn (array $widget): bool => $widget['parkable']));
+        $parked = array_values(array_intersect(array_filter($savedParked, 'is_string'), $parkableWidgets));
+        $parkedTargets = is_array($saved['parkedTargets'] ?? null)
+            ? array_intersect_key($saved['parkedTargets'], array_flip($parked)) : [];
         $regions = [];
         $savedRegions = is_array($saved['regions'] ?? null) ? $saved['regions'] : [];
         $requestedTabs = [];
@@ -282,7 +284,9 @@ class CompanySettingsEditor
         $definition = $this->widgetDefinitions()[$id] ?? null;
         if (!$definition) return '';
         $homeTab = $definition['tab'] ?? 'integrations';
-        return '<li class="lt-library-company-widget" draggable="true" data-company-widget="'.$this->e($id).'" data-default-region="'.$this->e($definition['region']).'" data-default-tab="'.$this->e($homeTab).'" data-return-region="'.$this->e($returnRegion ?? $definition['region']).'" data-return-tab="'.$this->e($returnTab ?? ($tabId === 'parked' ? $homeTab : $tabId)).'" data-placement="'.$this->e($definition['placement']).'" data-widget-kind="'.$this->e($definition['kind']).'" data-widget-tab="'.$this->e($tabId).'"'.($tabId === 'parked' ? ' aria-label="Parked widget; available across tabs"' : '').'><span aria-hidden="true">⠿</span> '.$this->e($definition['label']).'<button type="button" data-company-park-widget>'.($tabId === 'parked' ? '+' : '×').'</button></li>';
+        $parkButton = $definition['parkable']
+            ? '<button type="button" data-company-park-widget>'.($tabId === 'parked' ? '+' : '×').'</button>' : '';
+        return '<li class="lt-library-company-widget" draggable="true" data-company-widget="'.$this->e($id).'" data-default-region="'.$this->e($definition['region']).'" data-default-tab="'.$this->e($homeTab).'" data-return-region="'.$this->e($returnRegion ?? $definition['region']).'" data-return-tab="'.$this->e($returnTab ?? ($tabId === 'parked' ? $homeTab : $tabId)).'" data-placement="'.$this->e($definition['placement']).'" data-widget-kind="'.$this->e($definition['kind']).'" data-widget-tab="'.$this->e($tabId).'"'.($tabId === 'parked' ? ' aria-label="Parked widget; available across tabs"' : '').'><span aria-hidden="true">⠿</span> '.$this->e($definition['label']).$parkButton.'</li>';
     }
 
     private function e(string $value): string

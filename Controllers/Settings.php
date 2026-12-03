@@ -275,7 +275,8 @@ class Settings extends Controller
             if ($tabs === []) $tabs = ['details'];
             $widgetDefinitions = app(\Leantime\Plugins\LeanLib\Services\CompanySettingsEditor::class)->widgetDefinitions();
             $availableWidgets = array_keys($widgetDefinitions);
-            $parked = array_values(array_unique(array_intersect($validated['parked'] ?? [], $availableWidgets)));
+            $parkableWidgets = array_keys(array_filter($widgetDefinitions, static fn (array $widget): bool => $widget['parkable']));
+            $parked = array_values(array_unique(array_intersect($validated['parked'] ?? [], $parkableWidgets)));
             $parkedTargets = [];
             $regions = [];
             $placedWidgets = [];

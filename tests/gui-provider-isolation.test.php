@@ -8,13 +8,22 @@ use Leantime\Plugins\LeanLib\Services\GuiSurfaceRegistry;
 
 require __DIR__.'/fixtures/provider-hook-runtime.php';
 
+define('BASE_URL', 'https://leantime.example.test');
+
+function csrf_token(): string
+{
+    return 'fixture-token';
+}
+
 function app(string $class): object
 {
     if ($class !== Setting::class) throw new LogicException('Unexpected service '.$class);
     return new class {
         public function getSetting(string $key, mixed $default): mixed
         {
-            return $default;
+            return $key === 'leantimelib.gui.companySettings'
+                ? '{"parked":["company.details.save","company.logo"],"parkedTargets":{"company.details.save":{"tab":"details","region":"content"}}}'
+                : $default;
         }
     };
 }
@@ -68,6 +77,11 @@ registerFilter($widgetHook, 15, static function (array $entries, array $context)
 $company = new CompanySettingsEditor();
 $layout = $company->layout();
 expectSame(['details', 'apiKeys', 'integrations'], $layout['tabs'], 'Native Company Settings tabs');
+expectSame(['company.logo'], $layout['parked'], 'An old layout can still park the logo but restores the native submit control');
+expectSame(true, in_array('company.details.save', $layout['regions']['details']['content'], true), 'The native submit control returns to Details');
+$editor = $company->render();
+expectSame(1, preg_match('/<li [^>]*data-company-widget="company\.details\.save"[^>]*>(.*?)<\/li>/', $editor, $submitWidget), 'The editor renders the native submit tile');
+expectSame(false, str_contains($submitWidget[1], 'data-company-park-widget'), 'The submit tile has no park button');
 expectSame(['test.before', 'test.broken-renderer', 'test.after'], array_values(array_filter(
     $layout['regions']['details']['content'], static fn (string $id): bool => str_starts_with($id, 'test.')
 )), 'Healthy Company Settings contributions collected in order');
