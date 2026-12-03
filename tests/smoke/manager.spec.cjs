@@ -50,7 +50,7 @@ async function selected(page, folder) {
     await expect(page.locator(detail).getByRole('heading', { name: names[folder], exact: true })).toBeVisible();
 }
 
-test('authenticated plugin management and settings on Leantime 3.10.0', async ({ page, browser, baseURL }) => {
+test('authenticated plugin management and settings', async ({ page, browser, baseURL }) => {
     if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(baseURL || '') ||
         !/^leanlib-smoke-\d+-\d+$/.test(process.env.LEANLIB_SMOKE_PROJECT || '')) {
         throw new Error('Start the disposable smoke stack with tests/smoke/run.sh.');

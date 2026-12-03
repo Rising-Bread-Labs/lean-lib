@@ -19,8 +19,7 @@ services:
       retries: 30
 
   web:
-    # This image packages the upstream Leantime 3.10.0 release and PHP 8.3.
-    image: leantime/leantime:3.10.0@sha256:3de5139923cbbd879604e6611c4b4b8698afd69f47765631182b5e1ea1bbe3b3
+    image: leantime/leantime:3.17.0@sha256:4b5c35703d78864f9f08984a37f464ee05d59dab38c5628c3e47025df5495584
     depends_on:
       database:
         condition: service_healthy
