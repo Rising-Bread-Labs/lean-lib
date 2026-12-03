@@ -26,6 +26,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Stage plugin packages before Leantime can cache its view namespaces.
+fixture_started=$SECONDS
 "${compose[@]}" create
 staged="$LEANLIB_SMOKE_OUTPUT/plugins"
 mkdir -p "$staged/LeanLib"
@@ -43,4 +44,5 @@ if [[ "$host_port" != 127.0.0.1:* ]]; then
     exit 1
 fi
 export LEANLIB_SMOKE_URL="http://$host_port"
+printf 'Leantime fixture ready in %ds\n' "$((SECONDS - fixture_started))"
 ./node_modules/.bin/playwright test "$@"
