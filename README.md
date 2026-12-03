@@ -18,6 +18,8 @@ Version 0.27.1 keeps the `lean-lib` Composer package name while using Leantimeâ€
 
 The **GUI customization** editor provides tab-aware previews and layout controls. In the To-do modal, administrators can switch among tabs, arrange supported detail fields and sidebar groups, and move generic provider widgets between compatible tabs and regions. Company Settings exposes its native Details, API Keys, and Integrations tabs; generic widgets can move between tabs and regions, while region-bound widgets stay constrained. Both editors use shared parked pools and preserve a widget's destination when it is restored. Company Settings layouts have an explicit save action.
 
+If the Integrations manager is moved or parked, the Integrations tab links administrators to `/LeanLib/integrations`. The standalone manager keeps plugin selection and lifecycle actions on that page. Native manager links also redirect there when the embedded manager is unavailable or a user with plugin management permission lacks Company Settings access.
+
 Projects inherit the instance layout. In **Project Settings â†’ Integrations**, enable **Override instance To-do layout for this project** to customize one project's To-do modal. Disable the override or choose **Use instance defaults** to restore inheritance. Sidebar headers and icons are instance-wide; project overrides can move and group available sidebar items.
 
 <!-- Add a screenshot of this editor when a representative image is available. -->

@@ -18,6 +18,7 @@ use Leantime\Plugins\LeanLib\Services\GuiSurfaceRegistry;
 use Leantime\Plugins\LeanLib\Services\SettingsPage;
 use Leantime\Plugins\LeanLib\Services\SettingsPageBlock;
 use Leantime\Plugins\LeanLib\Services\PluginPreflight;
+use Leantime\Plugins\LeanLib\Services\PluginManagerLocation;
 use Throwable;
 
 class Settings extends Controller
@@ -330,9 +331,8 @@ class Settings extends Controller
         $installed = is_array($installed) ? $installed : [];
         $preflight = app(PluginPreflight::class);
         $discovered = $preflight->discover($plugins, $installed);
-        $layout = app(\Leantime\Plugins\LeanLib\Services\CompanySettingsEditor::class)->layout();
         $content = view()->file(__DIR__.'/../Templates/integrations.blade.php', [
-            'layout' => $layout,
+            'managerStandalone' => true,
             'installedPlugins' => $installed,
             'newPlugins' => $discovered,
             'pluginPreflight' => $preflight->checksForDisabled($installed),
@@ -437,7 +437,8 @@ class Settings extends Controller
 
     private function managerRedirect(string $folder): mixed
     {
-        $query = $folder !== '' ? '?'.http_build_query(['libraryPlugin' => $folder]) : '';
-        return Frontcontroller::redirect(rtrim(BASE_URL, '/').'/setting/editCompanySettings'.$query.'#integrations');
+        $standalone = request()->query('returnTo') === 'standalone';
+
+        return Frontcontroller::redirect(PluginManagerLocation::page($standalone, $folder));
     }
 }

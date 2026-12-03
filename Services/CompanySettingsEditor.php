@@ -117,11 +117,7 @@ class CompanySettingsEditor
     public function renderTabContent(array $params = []): void
     {
         $layout = $this->layout();
-        $integrationsDirectlyPlaced = in_array(
-            'company.integrations',
-            $layout['regions']['integrations']['content'] ?? [],
-            true
-        );
+        $integrationsDirectlyPlaced = PluginManagerLocation::hasEmbeddedManager($layout);
         $allWidgets = [];
         foreach ($layout['regions'] as $tabId => $tabRegions) {
             foreach ($tabRegions as $ids) foreach ($ids as $id) if (!isset($allWidgets[$id])) $allWidgets[$id] = $tabId;
@@ -129,7 +125,7 @@ class CompanySettingsEditor
         $stashHtml = '';
         foreach ($allWidgets as $widgetId => $tabId) {
             if ($widgetId === 'company.integrations') {
-                if (!$integrationsDirectlyPlaced) $stashHtml .= $this->renderIntegrationsWidget();
+                if (!$integrationsDirectlyPlaced) $stashHtml .= $this->renderIntegrationsWidget(true);
                 continue;
             }
             $stashHtml .= $this->renderLiveWidgets([$widgetId]);
@@ -138,9 +134,12 @@ class CompanySettingsEditor
         foreach ($layout['tabs'] as $id) {
             $isIntegrations = $id === 'integrations';
             if ($id === 'details' || $id === 'apiKeys') continue;
-            $content = $isIntegrations && $integrationsDirectlyPlaced
-                ? '<div data-leantimelib-company-region="content">'.$this->renderIntegrationsWidget().'</div>'
-                : '';
+            $content = '';
+            if ($isIntegrations) {
+                $content = $integrationsDirectlyPlaced
+                    ? '<div data-leantimelib-company-region="content">'.$this->renderIntegrationsWidget().'</div>'
+                    : $this->renderStandaloneManagerLink();
+            }
             echo '<div id="'.$this->e($id).'" data-leantimelib-company-panel="'.$this->e($id).'"'.($isIntegrations ? ' data-leantimelib-integrations-panel' : '').'>'.$content.'</div>';
         }
     }
@@ -166,7 +165,7 @@ class CompanySettingsEditor
         return $html;
     }
 
-    private function renderIntegrationsWidget(): string
+    private function renderIntegrationsWidget(bool $standalone = false): string
     {
         if (!function_exists('can') || !can(PluginsPermissions::MANAGE)) {
             return '<div data-company-live-widget="company.integrations"><p>You do not have permission to manage integrations.</p></div>';
@@ -178,7 +177,7 @@ class CompanySettingsEditor
             $installed = is_array($installed) ? $installed : [];
             $preflight = app(PluginPreflight::class);
             $content = view()->file(__DIR__.'/../Templates/integrations.blade.php', [
-                'layout' => null,
+                'managerStandalone' => $standalone,
                 'installedPlugins' => $installed,
                 'newPlugins' => $preflight->discover($plugins, $installed),
                 'pluginPreflight' => $preflight->checksForDisabled($installed),
@@ -190,8 +189,17 @@ class CompanySettingsEditor
                 'exception_file' => basename($exception->getFile()),
                 'exception_line' => $exception->getLine(),
             ]);
-            return '<div data-company-live-widget="company.integrations"><p>Integrations could not be loaded. Check the Leantime application log.</p></div>';
+            return '<div data-company-live-widget="company.integrations"><p>Integrations could not be loaded. Check the Leantime application log.</p>'.$this->renderStandaloneManagerLink().'</div>';
         }
+    }
+
+    private function renderStandaloneManagerLink(): string
+    {
+        if (!function_exists('can') || !can(PluginsPermissions::MANAGE)) {
+            return '';
+        }
+
+        return '<p><a href="'.$this->e(PluginManagerLocation::page(true)).'">Open the standalone plugin manager</a></p>';
     }
 
     private function renderGenericTemplate(string $template, array $data): string

@@ -1,4 +1,6 @@
 @php
+    $managerStandalone = $managerStandalone ?? false;
+    $managerActionUrl = rtrim(BASE_URL, '/').'/LeanLib/integrations/action'.($managerStandalone ? '?returnTo=standalone' : '');
     $installedPlugins = is_array($installedPlugins ?? null) ? $installedPlugins : [];
     $newPlugins = is_array($newPlugins ?? null) ? $newPlugins : [];
     $managerEntries = [];
@@ -100,7 +102,7 @@
                 @php
                     $item = $entry['plugin'];
                     $isSelected = $selectedPlugin !== null && $item->foldername === $selectedPlugin->foldername;
-                    $pluginUrl = rtrim(BASE_URL, '/').'/setting/editCompanySettings?'.http_build_query(['libraryPlugin' => $item->foldername]).'#integrations';
+                    $pluginUrl = \Leantime\Plugins\LeanLib\Services\PluginManagerLocation::page($managerStandalone, $item->foldername);
                 @endphp
                 <a class="lt-library-manager__plugin{{ $isSelected ? ' is-selected' : '' }}"
                     href="{{ $pluginUrl }}"{{ $isSelected ? ' aria-current=page' : '' }}>
@@ -171,7 +173,7 @@
                     @endif
 
                     @if ($selectedEntry['state'] === 'available')
-                        <form method="post" action="{{ rtrim(BASE_URL, '/') }}/LeanLib/integrations/action" class="lt-library-manager__action-form">
+                        <form method="post" action="{{ $managerActionUrl }}" class="lt-library-manager__action-form">
                             @csrf
                             <input type="hidden" name="action" value="install">
                             <input type="hidden" name="plugin" value="{{ $plugin->foldername }}">
@@ -181,14 +183,14 @@
                         @if (($plugin->type ?? '') === 'system')
                             <p>Leantime manages this system plugin through configuration.</p>
                         @elseif (!empty($plugin->enabled))
-                            <form method="post" action="{{ rtrim(BASE_URL, '/') }}/LeanLib/integrations/action" class="lt-library-manager__action-form">
+                            <form method="post" action="{{ $managerActionUrl }}" class="lt-library-manager__action-form">
                                 @csrf
                                 <input type="hidden" name="action" value="disable">
                                 <input type="hidden" name="plugin" value="{{ $plugin->id }}">
                                 <button class="btn btn-default" type="submit">Disable</button>
                             </form>
                         @elseif ($metadataCheck['valid'])
-                            <form method="post" action="{{ rtrim(BASE_URL, '/') }}/LeanLib/integrations/action" class="lt-library-manager__action-form">
+                            <form method="post" action="{{ $managerActionUrl }}" class="lt-library-manager__action-form">
                                 @csrf
                                 <input type="hidden" name="action" value="enable">
                                 <input type="hidden" name="plugin" value="{{ $plugin->id }}">
@@ -197,7 +199,7 @@
                         @endif
 
                         @if (($plugin->type ?? '') !== 'system')
-                            <form method="post" action="{{ rtrim(BASE_URL, '/') }}/LeanLib/integrations/action" class="lt-library-manager__action-form" data-plugin-remove-form data-plugin-name="{{ $plugin->name ?: $plugin->foldername }}">
+                            <form method="post" action="{{ $managerActionUrl }}" class="lt-library-manager__action-form" data-plugin-remove-form data-plugin-name="{{ $plugin->name ?: $plugin->foldername }}">
                                 @csrf
                                 <input type="hidden" name="action" value="remove">
                                 <input type="hidden" name="plugin" value="{{ $plugin->id }}">

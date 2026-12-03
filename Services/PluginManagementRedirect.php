@@ -5,8 +5,10 @@ namespace Leantime\Plugins\LeanLib\Services;
 use Closure;
 use Illuminate\Http\Request;
 use Leantime\Domain\Plugins\Permissions\PluginsPermissions;
+use Leantime\Domain\Setting\Permissions\SettingPermissions;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 
 /**
  * Sends Leantime's native plugin manager and marketplace UI to the Library manager.
@@ -25,9 +27,25 @@ class PluginManagementRedirect
         if (($isNativeManager || $isMarketplaceInstall)
             && function_exists('can')
             && can(PluginsPermissions::MANAGE)) {
-            return new RedirectResponse(rtrim(BASE_URL, '/').'/setting/editCompanySettings#integrations');
+            return new RedirectResponse(PluginManagerLocation::page(! $this->canUseEmbeddedManager()));
         }
 
         return $next($request);
+    }
+
+    private function canUseEmbeddedManager(): bool
+    {
+        if (! can(SettingPermissions::COMPANY_VIEW)) {
+            return false;
+        }
+
+        try {
+            $layout = app(CompanySettingsEditor::class)->layout();
+
+            return PluginManagerLocation::hasEmbeddedManager($layout);
+        } catch (Throwable) {
+            // The standalone manager is independent of the Company Settings layout.
+            return false;
+        }
     }
 }
