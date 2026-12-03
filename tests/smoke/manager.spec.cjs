@@ -176,6 +176,10 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
         expect(owner.id).toBeTruthy();
         expect(owner.action).toContain(integrations + '#details');
         expect(forms).toEqual(Array(3).fill({ ...owner, relocated: true }));
+        const nativeForm = page.locator('form:has(input[name="saveSettings"])');
+        await expect(nativeForm.locator('#pushRelayContent')).toHaveCount(1);
+        await expect(page.locator('#workspaceRemindersMount')).toHaveCount(1);
+        await expect(nativeForm.locator('#workspaceRemindersMount')).toHaveCount(0);
 
         await page.locator('#companyName').fill('Updated Smoke Company');
         const save = page.waitForResponse((response) =>
