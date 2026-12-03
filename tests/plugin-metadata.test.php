@@ -5,14 +5,16 @@ namespace Illuminate\Support\Facades {
     {
         public static array $invalidated = [];
 
+        private function __construct(private string $name) {}
+
         public static function store(string $name): self
         {
-            return new self();
+            return new self($name);
         }
 
         public function forget(string $key): void
         {
-            self::$invalidated[] = $key;
+            self::$invalidated[] = [$this->name, $key];
         }
     }
 }
@@ -58,6 +60,11 @@ namespace {
         if ($expected !== $actual) {
             throw new RuntimeException($message.' Expected '.var_export($expected, true).', got '.var_export($actual, true));
         }
+    }
+
+    function get_release_version(): string
+    {
+        return '3.17.0';
     }
 
     $sandbox = sys_get_temp_dir().'/leanlib-metadata-'.bin2hex(random_bytes(8));
@@ -231,7 +238,11 @@ namespace {
         $fields['authors'] = json_encode($authors, JSON_THROW_ON_ERROR);
         expectSame($fields, $connection->updates[2], 'Refresh preserves explicit author email');
         expectSame($fields, $connection->updates[9], 'Refresh reads the archive registration format');
-        expectSame(['plugins.enabledPlugins'], Cache::$invalidated, 'Refresh invalidates enabled-plugin metadata cache');
+        $inventoryKeys = [
+            ['installation', 'plugins.enabledPlugins'],
+            ['installation', 'plugins.enabledPlugins.3.17.0'],
+        ];
+        expectSame($inventoryKeys, Cache::$invalidated, 'Refresh invalidates only the enabled-plugin inventory');
 
         foreach ($connection->updates as $id => $updatedFields) {
             $record = $installed[$id - 1];
@@ -240,9 +251,11 @@ namespace {
             }
         }
         $connection->updates = [];
+        Cache::$invalidated = [];
         $counts = $sync->syncInstalledPluginMetadata();
         expectSame(3, $counts['unchanged'], 'Refresh recognizes current metadata');
         expectSame([], $connection->updates, 'Repeated refresh makes no writes');
+        expectSame($inventoryKeys, Cache::$invalidated, 'A repeated refresh still clears cached inventory');
     } finally {
         if (is_dir($sandbox)) {
             foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($sandbox, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {

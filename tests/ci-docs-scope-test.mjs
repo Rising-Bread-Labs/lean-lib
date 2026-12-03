@@ -61,6 +61,7 @@ try {
     assertScope(repository, docsHead, docsHead, false, 'mismatched event base');
     git(repository, 'branch', 'merge-fixture');
     const docsMerge = git(repository, 'rev-parse', 'HEAD');
+    assertScope(repository, base, docsMerge, false, 'run the full suite for a merge group', 'merge_group');
     assertScope(repository, base, docsMerge, true, 'one normal docs-only merge push', 'push', 'false', 'false');
     assertScope(repository, base, docsMerge, false, 'force push', 'push', 'false', 'true');
     assertScope(repository, base, docsMerge, false, 'new branch push', 'push', 'true', 'false');
