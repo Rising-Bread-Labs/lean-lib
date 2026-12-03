@@ -35,8 +35,10 @@
         const visibleTabSelector = '[data-library-zone="tabs"] > [data-widget-kind="tabs"]';
 
         function selectTodoPreviewTab(tabId) {
+            const recovery = workspace.querySelector('[data-todo-recovery-preview]');
+            if (recovery) recovery.hidden = Boolean(tabId);
             workspace.querySelectorAll('[data-todo-preview-panel]').forEach((panel) => {
-                panel.hidden = panel.dataset.todoPreviewPanel !== tabId;
+                panel.hidden = panel.dataset.todoPreviewPanel !== (tabId || 'ticketdetails');
             });
             workspace.querySelectorAll(visibleTabSelector).forEach((tab) => {
                 const selected = tab.dataset.widgetId === tabId;

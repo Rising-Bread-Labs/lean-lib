@@ -130,14 +130,15 @@ class Settings extends Controller
             return $this->tpl->display('leanlib.settings');
         }
 
-        if (! filter_var($validated['resetLayout'] ?? false, FILTER_VALIDATE_BOOLEAN)
-            && empty($validated['tabEnabled'])) {
+        $resetLayout = filter_var($validated['resetLayout'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $enabledTabs = $validated['tabEnabled'] ?? [];
+        if (! $resetLayout && $enabledTabs === [] && ! $this->registry->canSaveEnabled([])) {
             if ($wantsJson) return response()->json(['error' => 'Keep at least one To-do tab visible.'], 422);
             $this->assignPageData('Keep at least one To-do tab visible.');
             return $this->tpl->display('leanlib.settings');
         }
 
-        if (filter_var($validated['resetLayout'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+        if ($resetLayout) {
             $this->registry->resetLayout();
             $this->sidebarSectionRegistry->resetDefinitions();
             $this->fieldRegistry->resetLayout();
@@ -153,7 +154,7 @@ class Settings extends Controller
             $sidebarSectionsSaved = ! filter_var($validated['sidebarSectionsPresent'] ?? false, FILTER_VALIDATE_BOOLEAN)
                 || $this->sidebarSectionRegistry->saveDefinitions($validated['sidebarSections'] ?? []);
             $tabsSaved = is_array($order) && $this->registry->saveOrder($order);
-            $tabsEnabledSaved = $this->registry->saveEnabled($validated['tabEnabled'] ?? []);
+            $tabsEnabledSaved = $this->registry->saveEnabled($enabledTabs);
             $fieldLayoutSaved = $this->fieldRegistry->saveLayout([
                 'main' => $validated['fieldLayout']['main'] ?? [],
                 'auxiliary' => $validated['fieldLayout']['auxiliary'] ?? [],

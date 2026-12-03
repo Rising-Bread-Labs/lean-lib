@@ -25,7 +25,7 @@ class TodoLayoutEditor
         $allTabs = $this->tabs->getTabs(null, true, $projectId);
         $tabWidgets = $this->tabs->getTabWidgets($projectId);
         $layout = $this->fields->getRenderedLayout($projectId, $tabWidgets);
-        $contentWidgetLayout = $this->contentWidgets->layout(null, $projectId);
+        $contentWidgetLayout = $this->contentWidgets->editorLayout($projectId);
         $sectionDefinitions = $this->sidebarSections->definitions();
         $sectionMap = array_column($sectionDefinitions, null, 'id');
         $hasProjectOverride = ! $global && ($this->fields->hasProjectOverride($projectId) || $this->tabs->hasProjectLayout($projectId) || $this->contentWidgets->hasProjectLayout($projectId));
@@ -57,12 +57,14 @@ class TodoLayoutEditor
         $html .= '</div>';
         $previewTabs = [];
         foreach ($allTabs as $tab) if ($tab['enabled']) $previewTabs[] = $tab['id'];
-        $activePreviewTab = in_array($tabWidgets['activeTab'] ?? null, $previewTabs, true) ? $tabWidgets['activeTab'] : ($previewTabs[0] ?? 'ticketdetails');
+        $activePreviewTab = in_array($tabWidgets['activeTab'] ?? null, $previewTabs, true) ? $tabWidgets['activeTab'] : ($previewTabs[0] ?? '');
+        $previewPanel = $activePreviewTab !== '' ? $activePreviewTab : 'ticketdetails';
         $html .= '<div class="lt-library-ticket__tabstrip"><ol class="lt-library-zone" data-library-zone="tabs">';
         foreach ($allTabs as $tab) {
             if ($tab['enabled']) $html .= $this->widget('tabs', $tab['id'], $tab['label'], $tab['icon'], 'tabs', $tab['builtin'] ? 'Leantime tab' : 'Plugin tab', $global, $canEdit, null, $tab['id']);
         }
         $html .= '</ol></div><div class="lt-library-ticket__preview-tabs">';
+        $html .= '<p data-todo-recovery-preview role="status"'.($previewTabs === [] ? '' : ' hidden').'>The saved tabs are unavailable. The live To-do uses Details until a saved tab returns.</p>';
         $groupedIds = [];
         foreach ($layout['groups'] as $sectionId => $children) foreach ($children as $childId) $groupedIds[$childId] = $sectionId;
         $tabPanels = [
@@ -74,8 +76,8 @@ class TodoLayoutEditor
             if (!$tab['builtin']) $tabPanels[$tab['id']] = '<div class="lt-library-preview-native">Plugin provided tab content. The tab can be selected and ordered here; the provider owns its component layout.</div>';
         }
         foreach ($allTabs as $tab) {
-            if (!$tab['enabled'] && !$canEdit) continue;
-            $html .= '<section data-todo-preview-panel="'.$this->e($tab['id']).'"'.($tab['enabled'] && $tab['id'] === $activePreviewTab ? '' : ' hidden').'><header>'.$this->e($tab['label']).'</header>';
+            if (!$tab['enabled'] && !$canEdit && $tab['id'] !== $previewPanel) continue;
+            $html .= '<section data-todo-preview-panel="'.$this->e($tab['id']).'"'.($tab['id'] === $previewPanel ? '' : ' hidden').'><header>'.$this->e($tab['label']).'</header>';
             $html .= $tabPanels[$tab['id']] ?? '<div class="lt-library-preview-native">Tab content</div>';
             $html .= $this->renderContentWidgetZones($contentWidgetLayout, $tab['id'], $global, $canEdit);
             $html .= '</section>';
@@ -91,6 +93,7 @@ class TodoLayoutEditor
                 else $html .= $this->fieldWidget($id, 'parked', $global, $canEdit, null, 'ticketdetails');
             }
             foreach ($contentWidgetLayout['parked'] as $id) {
+                if (!isset($contentWidgetLayout['definitions'][$id])) continue;
                 $target = $contentWidgetLayout['parkedTargets'][$id] ?? [];
                 $html .= $this->contentWidget($contentWidgetLayout['definitions'][$id], 'parked', $canEdit, $target['tab'] ?? null, $target['region'] ?? null);
             }
@@ -113,8 +116,7 @@ class TodoLayoutEditor
 
     private function renderContentWidgetZones(array $layout, string $tabId, bool $global, bool $canEdit): string
     {
-        // A parked tab has no active widget placements, but its slots must be ready on restore.
-        $regions = $layout['regions'][$tabId] ?? array_fill_keys($tabId === 'ticketdetails' ? ['content', 'main', 'sidebar', 'auxiliary'] : ['content'], []);
+        $regions = $layout['regions'][$tabId] ?? [];
         $names = array_keys($regions);
         $html = '<section class="lt-library-generic-widgets"><h4>Plugin widget slots</h4><p class="lt-library-workspace__hint">Slots are active destinations on this tab. Parked widgets are out of the layout and return to their last valid destination when restored.</p><div class="lt-library-generic-widgets__grid">';
         foreach ($names as $region) {
