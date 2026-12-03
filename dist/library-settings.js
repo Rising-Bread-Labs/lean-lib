@@ -270,6 +270,7 @@
         }
 
         async function saveSettings() {
+            saveTimer = null;
             if (!isGlobal || pendingReset) return;
             if (saving) { saveAgain = true; return; }
             if (hasBlankNewSection()) return;
@@ -312,7 +313,9 @@
 
         function resetLayout(button) {
             if (!isGlobal || !button || pendingReset) return;
+            const resumeSaveOnFailure = saveTimer !== null || saveAgain;
             window.clearTimeout(saveTimer);
+            saveTimer = null;
             saveAgain = false;
             const enabledControls = Array.from(form.elements).filter((control) => !control.disabled
                 && control.type !== 'hidden' && control.matches('button, input, select, textarea'));
@@ -338,6 +341,7 @@
                     if (document.activeElement === document.body) button.focus();
                     setStatus(error.message, 'error');
                     console.error('[LeanLib settings reset]', error);
+                    if (resumeSaveOnFailure) scheduleSave();
                 }
             };
             workspace.inert = true;

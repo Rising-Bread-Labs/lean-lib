@@ -86,18 +86,67 @@ test('reset waits for the active save and discards queued autosaves', async (con
 
 test('a failed reset unlocks editing and restores autosave', async (context) => {
     const { page, preference, reset } = await openSettings(context);
+    await preference.check();
+    await page.clock.fastForward(500);
+    await respond(page, 0, 200, { saved: true });
+    await page.waitForFunction(() => document.querySelector('[data-autosave-status]').dataset.saveState === 'saved');
+
     await reset.click();
     assert.equal(await preference.isDisabled(), true);
-    await respond(page, 0, 500, { error: 'Fixture reset failed.' });
+    await respond(page, 1, 500, { error: 'Fixture reset failed.' });
     await page.waitForFunction(() => document.querySelector('[data-autosave-status]').dataset.saveState === 'error');
 
     assert.equal(await reset.isEnabled(), true);
     assert.equal(await page.getByRole('button', { name: 'Unavailable option' }).isDisabled(), true);
-    await preference.check();
+    await page.clock.fastForward(500);
+    assert.equal((await requests(page)).length, 2);
+    await preference.uncheck();
+    await page.clock.fastForward(500);
+    assert.deepEqual(await requests(page), [
+        { _token: 'fixture-token', fastOnboarding: '1' },
+        { _token: 'fixture-token', resetLayout: '1' },
+        { _token: 'fixture-token' },
+    ]);
+    await respond(page, 2, 200, { saved: true });
+});
+
+test('a failed reset resumes an autosave that was still debounced', async (context) => {
+    const { page } = await openSettings(context);
+    await page.evaluate(() => {
+        document.querySelector('[name="fastOnboarding"]').click();
+        document.querySelector('[data-layout-reset-preview]').click();
+    });
+    await page.clock.fastForward(500);
+    assert.deepEqual(await requests(page), [{ _token: 'fixture-token', resetLayout: '1' }]);
+
+    await respond(page, 0, 500, { error: 'Fixture reset failed.' });
+    await page.waitForFunction(() => document.querySelector('[data-autosave-status]').dataset.saveState === 'error');
     await page.clock.fastForward(500);
     assert.deepEqual(await requests(page), [
         { _token: 'fixture-token', resetLayout: '1' },
         { _token: 'fixture-token', fastOnboarding: '1' },
     ]);
     await respond(page, 1, 200, { saved: true });
+});
+
+test('a failed reset resumes an autosave that was queued behind an active save', async (context) => {
+    const { page, preference, reset } = await openSettings(context);
+    await preference.check();
+    await page.clock.fastForward(500);
+    await preference.uncheck();
+    await page.clock.fastForward(500);
+    await reset.click();
+    assert.deepEqual(await requests(page), [{ _token: 'fixture-token', fastOnboarding: '1' }]);
+
+    await respond(page, 0, 200, { saved: true });
+    await page.waitForFunction(() => window.saves.length === 2);
+    await respond(page, 1, 500, { error: 'Fixture reset failed.' });
+    await page.waitForFunction(() => document.querySelector('[data-autosave-status]').dataset.saveState === 'error');
+    await page.clock.fastForward(500);
+    assert.deepEqual(await requests(page), [
+        { _token: 'fixture-token', fastOnboarding: '1' },
+        { _token: 'fixture-token', resetLayout: '1' },
+        { _token: 'fixture-token' },
+    ]);
+    await respond(page, 2, 200, { saved: true });
 });
