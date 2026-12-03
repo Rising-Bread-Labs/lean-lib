@@ -15,6 +15,13 @@ namespace Leantime\Core\Events {
                     'render' => static fn (): string => '<p>Summary</p>',
                 ];
             }
+            if ($hook === 'plugins.leantimelib.todo.detail.tabs') {
+                $entries[] = [
+                    'id' => 'example-review',
+                    'label' => 'Review',
+                    'render' => static fn (): string => '<p>Review</p>',
+                ];
+            }
 
             return $entries;
         }
@@ -86,6 +93,12 @@ namespace {
         }
     }
 
+    function renderedTabs(string $html, string $zone): array
+    {
+        preg_match_all('/data-widget-kind="tabs" data-widget-id="([^"]+)" [^>]+data-widget-zone="'.$zone.'"/', $html, $matches);
+        return $matches[1];
+    }
+
     $settings = new Setting();
     $sections = new TodoSectionRegistry($settings);
     $sidebar = new TodoSidebarSectionRegistry($settings);
@@ -114,5 +127,24 @@ namespace {
     $widgets->reset(41);
     check(!$widgets->hasProjectLayout(41) && $widgets->layout(null, 41)['regions']['files']['content'] === [$id], 'Reset must restore inheritance for project 41.');
 
-    echo "To-do widget parking and inheritance passed.\n";
+    $order = ['files', 'example-review', 'timesheet', 'ticketdetails'];
+    check($tabs->saveOrder($order) && $tabs->saveEnabled(['files', 'ticketdetails']), 'Instance tab parking fixture must save.');
+    $global = $editor->renderGlobalControls([], []);
+    check(renderedTabs($global, 'tabs') === ['files', 'ticketdetails'], 'Visible instance tab order must survive reload.');
+    check(renderedTabs($global, 'parked') === ['example-review', 'timesheet'], 'Parked instance tabs must return in their saved order.');
+    check(str_contains($global, 'data-widget-add aria-label="Show Review"'), 'A parked provider tab must have a restore button.');
+    check(str_contains($global, 'name="tabEnabled[]" value="example-review" disabled'), 'Parking must not submit a tab as enabled.');
+    check(str_contains($global, 'data-todo-preview-panel="example-review" hidden'), 'A parked tab must have a hidden preview.');
+    check(str_contains($global, 'data-todo-generic-region="example-review:content"'), 'The restored provider tab must have its widget slot ready.');
+
+    check($tabs->setProjectLayout(41, $order, ['timesheet']), 'Project tab parking fixture must save.');
+    $project = $editor->renderProjectControls(41, true);
+    check(renderedTabs($project, 'tabs') === ['timesheet'], 'Project visible tabs must use the saved project state.');
+    check(renderedTabs($project, 'parked') === ['files', 'example-review', 'ticketdetails'], 'Parked project tabs must return in their saved order.');
+    check(str_contains($project, 'data-todo-preview-panel="ticketdetails" hidden'), 'Parked Details must retain its preview and fields.');
+    check(str_contains($project, 'data-todo-generic-region="ticketdetails:sidebar"'), 'The restored Details tab must have its sidebar widget slot ready.');
+    check(renderedTabs($editor->renderProjectControls(41, false), 'parked') === [], 'Readonly editors must not expose restoration controls.');
+    check(renderedTabs($editor->renderProjectControls(42, true), 'tabs') === ['files', 'ticketdetails'], 'The other project must keep inheriting instance tabs.');
+
+    echo "To-do tab and widget parking and inheritance passed.\n";
 }
