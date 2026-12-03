@@ -7,6 +7,7 @@ const origin = 'http://127.0.0.1:39918';
 const project = '/projects/showProject/17';
 const endpoint = '/LeanLib/projectIntegrations/17';
 const adapter = readFileSync(require.resolve('../dist/project-integrations.js'), 'utf8');
+const stylesheet = readFileSync(require.resolve('../dist/project-integrations.css'), 'utf8');
 const layoutToggle = '[data-project-layout-toggle]';
 const layoutSave = '[data-project-layout-save]';
 const layoutReset = '[data-project-layout-reset]';
@@ -23,18 +24,19 @@ after(async () => {
     if (browser) await browser.close();
 });
 
-async function openProject(context, { hasSavedLayout = true } = {}) {
-    const page = await browser.newPage();
+async function openProject(context, { hasSavedLayout = true, loadGate, loadStatus = 200, javaScriptEnabled = true } = {}) {
+    const page = await browser.newPage({ javaScriptEnabled });
     context.after(() => page.close());
     page.setDefaultTimeout(3500);
     const writes = [];
     let resolveWrite;
     let resolveReload;
-    await page.route('**/*', (route) => {
+    await page.route('**/*', async (route) => {
         const request = route.request();
         const url = new URL(request.url());
         if (url.origin !== origin) return route.abort();
         if (url.pathname === '/project-integrations.js') return route.fulfill({ contentType: 'text/javascript', body: adapter });
+        if (url.pathname === '/project-integrations.css') return route.fulfill({ contentType: 'text/css', body: stylesheet });
         if (url.pathname === project) {
             if (resolveReload) {
                 resolveReload(route);
@@ -42,11 +44,31 @@ async function openProject(context, { hasSavedLayout = true } = {}) {
                 return;
             }
             return route.fulfill({ contentType: 'text/html', body: `
-                <div class="projectTabs"><div id="integrations"></div></div>
-                <script>window.leantime = {appUrl: ${JSON.stringify(origin)}};</script>
+                <link rel="stylesheet" href="/project-integrations.css">
+                <div class="projectTabs"><div id="integrations">
+                    <form id="native-integration" action="${project}#integrations" method="post">
+                        <input name="mattermostWebhookURL" aria-label="Mattermost webhook">
+                        <button type="submit">Save native integration</button>
+                    </form>
+                </div></div>
+                <script>
+                    window.leantime = {appUrl: ${JSON.stringify(origin)}};
+                    window.nativeIntegrationForm = document.querySelector('#native-integration');
+                    window.nativeIntegrationForm.addEventListener('submit', (event) => {
+                        event.preventDefault();
+                        window.nativeSubmission = new FormData(event.target).get('mattermostWebhookURL');
+                    });
+                    window.integrationEvents = [];
+                    document.addEventListener('leantimelib:integrations-loaded', (event) => {
+                        window.integrationEvents.push([event.target.id, event.detail.projectId]);
+                    });
+                </script>
                 <script src="/project-integrations.js"></script>` });
         }
-        if (url.pathname === endpoint && request.method() === 'GET') return route.fulfill({ json: { html: `
+        if (url.pathname === endpoint && request.method() === 'GET') {
+            await loadGate;
+            if (loadStatus !== 200) return route.fulfill({ status: loadStatus, json: { error: 'Fixture access denied' } });
+            return route.fulfill({ json: { html: `
             <section data-project-layout data-endpoint="${endpoint}/todo-layout">
                 <input type="checkbox" data-project-layout-toggle checked>
                 <div data-project-layout-panel>
@@ -66,6 +88,7 @@ async function openProject(context, { hasSavedLayout = true } = {}) {
                     <button data-project-integration-order-reset>Reset order</button>
                 </div>
             </section>` } });
+        }
         if (url.pathname.startsWith(endpoint + '/') && request.method() === 'POST') {
             writes.push({ path: url.pathname, body: request.postDataJSON() });
             if (resolveWrite) {
@@ -77,13 +100,49 @@ async function openProject(context, { hasSavedLayout = true } = {}) {
         return route.abort();
     });
     await page.goto(origin + project);
-    await page.locator('#integrations[data-leantimelib-loaded="1"]').waitFor();
+    const loaded = () => page.locator('#integrations[data-leantimelib-loaded="1"]').waitFor();
+    if (!loadGate && javaScriptEnabled) await loaded();
     return {
         page,
         writes,
+        loaded,
         nextWrite: () => new Promise((resolve) => { resolveWrite = resolve; }),
         holdReload: () => new Promise((resolve) => { resolveReload = resolve; }),
     };
+}
+
+test('native integrations remain visible with JavaScript disabled', async (context) => {
+    const { page } = await openProject(context, { javaScriptEnabled: false });
+    assert.equal(await page.getByRole('textbox', { name: 'Mattermost webhook' }).isVisible(), true);
+});
+
+for (const loadStatus of [200, 403]) {
+    test(`native integration form survives loading and the Library's HTTP ${loadStatus} response`, { timeout: 10000 }, async (context) => {
+        let releaseLoad;
+        const loadGate = new Promise((resolve) => { releaseLoad = resolve; });
+        const { page, loaded } = await openProject(context, { loadGate, loadStatus });
+        try {
+            await page.getByRole('status').filter({ hasText: 'Loading integrations from the Library' }).waitFor();
+            await page.getByRole('textbox', { name: 'Mattermost webhook' }).fill('https://example.test/webhook');
+        } finally {
+            releaseLoad();
+        }
+        await loaded();
+
+        const nativeForm = page.locator('#native-integration');
+        assert.equal(await nativeForm.evaluate((form) => form === window.nativeIntegrationForm), true);
+        assert.equal(await nativeForm.getAttribute('action'), `${project}#integrations`);
+        await page.getByRole('button', { name: 'Save native integration' }).click();
+        assert.equal(await page.evaluate(() => window.nativeSubmission), 'https://example.test/webhook');
+
+        if (loadStatus === 200) {
+            assert.equal(await page.locator('#integrations [data-project-layout]').count(), 1);
+            assert.deepEqual(await page.evaluate(() => window.integrationEvents), [['integrations', '17']]);
+        } else {
+            assert.match(await page.getByRole('alert').textContent(), /HTTP 403/);
+            assert.deepEqual(await page.evaluate(() => window.integrationEvents), []);
+        }
+    });
 }
 
 async function assertWritesLocked(page) {

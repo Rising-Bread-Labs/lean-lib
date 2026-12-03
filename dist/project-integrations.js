@@ -38,9 +38,13 @@
         const base = window.leantime && window.leantime.appUrl;
         const match = window.location.pathname.match(/\/projects\/showProject\/(\d+)/i);
         if (!panel || !base || !match) return;
+        if (panel.querySelector(':scope > [data-leantimelib-project-integrations]')) return;
 
         const projectId = match[1];
-        panel.innerHTML = heading + '<p role="status">Loading integrations from the Library…</p>';
+        const library = document.createElement('div');
+        library.dataset.leantimelibProjectIntegrations = '';
+        library.innerHTML = heading + '<p role="status">Loading integrations from the Library…</p>';
+        panel.append(library);
         const resultParams = new URLSearchParams();
         ['github_error', 'github_connected'].forEach(function (key) {
             const value = new URLSearchParams(window.location.search).get(key);
@@ -64,14 +68,14 @@
             })
             .then(function (result) {
                 if (!result || typeof result.html !== 'string') throw new Error('The Library endpoint returned an invalid response.');
-                panel.innerHTML = heading + result.html;
-                installGuiSurfaceSelector(panel);
-                installProjectPanelOrderEditor(panel);
+                library.innerHTML = heading + result.html;
+                installGuiSurfaceSelector(library);
+                installProjectPanelOrderEditor(library);
                 panel.dataset.leantimelibLoaded = '1';
                 panel.dispatchEvent(new CustomEvent('leantimelib:integrations-loaded', { bubbles: true, detail: { projectId: projectId } }));
             })
             .catch(function (error) {
-                panel.innerHTML = heading + '<div class="alert alert-warning" role="alert">Project integrations could not be loaded. '+escapeHtml(error.message)+' Check the browser console and Leantime application log for details.</div>';
+                library.innerHTML = heading + '<div class="alert alert-warning" role="alert">Project integrations could not be loaded. '+escapeHtml(error.message)+' Check the browser console and Leantime application log for details.</div>';
                 panel.dataset.leantimelibLoaded = '1';
                 console.error('[LeanLib integrations]', { endpoint: url, projectId: projectId, error: error });
             });
