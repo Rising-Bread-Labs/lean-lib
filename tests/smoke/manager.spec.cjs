@@ -249,16 +249,19 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
             'INSERT INTO zp_role_permissions (roleId, permissionId) SELECT r.id, p.id ' +
             "FROM zp_roles r CROSS JOIN zp_permissions p WHERE r.name = 'readonly' AND p.permissionKey = 'plugins.manage'",
         );
-        leantime('cache:clear', 'installation');
+        leantime('permissions:sync');
 
         const delegated = await browser.newContext({ baseURL });
         await delegated.route('**/*', localRequestsOnly);
         try {
             const delegatedPage = await delegated.newPage();
             await login(delegatedPage, readonly);
-            await delegatedPage.goto(self);
+            const response = await delegatedPage.goto(self);
+            expect(response.status()).toBe(200);
+            const remove = delegatedPage.locator(detail).getByRole('button', { name: 'Remove registration', exact: true });
+            await expect(remove).toBeVisible();
             delegatedPage.once('dialog', (dialog) => dialog.accept());
-            await delegatedPage.locator(detail).getByRole('button', { name: 'Remove registration', exact: true }).click();
+            await remove.click();
             await expect(delegatedPage).toHaveURL('/dashboard/home');
             expect(query("SELECT COUNT(*) FROM zp_plugins WHERE foldername = 'LeanLib'")).toBe('0');
         } finally {
