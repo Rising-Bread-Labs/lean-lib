@@ -9,6 +9,8 @@ use Leantime\Domain\Plugins\Services\Plugins as PluginService;
 /** Declarative editor model for the Leantime 3.10.0 company settings tabs. */
 class CompanySettingsEditor
 {
+    public const LAYOUT_SETTING = 'leantimelib.gui.companySettings';
+
     private ?array $cachedWidgetDefinitions = null;
     private const TABS = [
         'details' => ['id' => 'details', 'label' => 'Details', 'icon' => 'fa fa-building', 'regions' => ['content', 'sidebar']],
@@ -34,7 +36,7 @@ class CompanySettingsEditor
         $widgets = self::WIDGETS;
         $contributions = ProviderContributionCollector::collect('plugins.leantimelib.gui.companySettings.widgets');
         foreach ($contributions as $widget) {
-            if (!is_array($widget) || !is_string($widget['id'] ?? null) || !preg_match('/^[a-zA-Z][a-zA-Z0-9_.-]{0,119}$/', $widget['id'])
+            if (!is_array($widget) || !self::validWidgetId($widget['id'] ?? null)
                 || isset($widgets[$widget['id']]) || !is_string($widget['label'] ?? null) || trim($widget['label']) === ''
                 || !is_string($widget['region'] ?? null) || !preg_match('/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/', $widget['region'])
                 || (!is_callable($widget['render'] ?? null) && (!in_array($widget['template'] ?? null, ['content', 'notice', 'link'], true) || !is_callable($widget['data'] ?? null)))) {
@@ -219,64 +221,134 @@ class CompanySettingsEditor
 
     public function layout(): array
     {
-        $raw = app(\Leantime\Domain\Setting\Services\Setting::class)->getSetting('leantimelib.gui.companySettings', '{}');
-        $saved = is_string($raw) ? json_decode($raw, true) : null;
-        $saved = is_array($saved) ? $saved : [];
-        $savedTabs = is_array($saved['tabs'] ?? null) ? $saved['tabs'] : [];
-        $tabs = array_values(array_filter(array_filter($savedTabs, 'is_string'), fn ($id) => $this->tabDefinition($id) !== null));
-        foreach (array_keys(self::TABS) as $id) if (!in_array($id, $tabs, true)) $tabs[] = $id;
         $widgets = $this->widgetDefinitions();
-        $savedParked = is_array($saved['parked'] ?? null) ? $saved['parked'] : [];
-        $parkableWidgets = array_keys(array_filter($widgets, static fn (array $widget): bool => $widget['parkable']));
-        $parked = array_values(array_intersect(array_filter($savedParked, 'is_string'), $parkableWidgets));
-        $parkedTargets = is_array($saved['parkedTargets'] ?? null)
-            ? array_intersect_key($saved['parkedTargets'], array_flip($parked)) : [];
+        return $this->normalizeLayout($this->readLayout(), $widgets) + ['widgetDefinitions' => $widgets];
+    }
+
+    public function layoutForSave(array $submitted): array
+    {
+        return $this->normalizeLayout($submitted, $this->widgetDefinitions(), $this->readLayout());
+    }
+
+    private function readLayout(): array
+    {
+        $raw = app(\Leantime\Domain\Setting\Services\Setting::class)->getSetting(self::LAYOUT_SETTING, '{}');
+        $saved = is_string($raw) ? json_decode($raw, true) : null;
+        return is_array($saved) ? $saved : [];
+    }
+
+    private function normalizeLayout(array $input, array $widgets, ?array $previous = null): array
+    {
+        $requestedTabs = is_array($input['tabs'] ?? null) ? array_filter($input['tabs'], 'is_string') : [];
+        $requestedTabs = array_values(array_unique(array_intersect($requestedTabs, array_keys(self::TABS))));
+        $tabs = array_merge($requestedTabs, array_diff(array_keys(self::TABS), $requestedTabs));
+        $inputTabs = $previous === null ? $tabs : ($requestedTabs ?: ['details']);
+        $activeTab = in_array($input['activeTab'] ?? null, $inputTabs, true) ? $input['activeTab'] : $inputTabs[0];
         $regions = [];
-        $savedRegions = is_array($saved['regions'] ?? null) ? $saved['regions'] : [];
-        $requestedTabs = [];
-        foreach ($savedRegions as $savedTab => $tabRegions) {
-            if (!is_array($tabRegions)) continue;
-            foreach ($tabRegions as $ids) {
-                if (!is_array($ids)) continue;
-                foreach ($ids as $id) if (is_string($id) && !isset($requestedTabs[$id])) $requestedTabs[$id] = $savedTab;
-            }
+        foreach ($tabs as $tab) $regions[$tab] = array_fill_keys($this->regionsForTab($tab), []);
+
+        $requestedParked = is_array($input['parked'] ?? null) ? $input['parked'] : [];
+        $parkable = array_filter($widgets, static fn (array $widget): bool => $widget['parkable']);
+        $parked = array_values(array_unique(array_intersect(array_filter($requestedParked, 'is_string'), array_keys($parkable))));
+        $parkedTargets = [];
+        foreach ($parked as $id) {
+            $parkedTargets[$id] = $this->parkedTarget($input['parkedTargets'][$id] ?? null, $widgets[$id], $inputTabs);
         }
-        foreach ($tabs as $tabId) $regions[$tabId] = array_fill_keys($this->regionsForTab($tabId), []);
-        $placed = [];
-        foreach ($tabs as $tabId) {
-            foreach (array_keys($regions[$tabId]) as $regionName) {
-                $savedRegionWidgets = is_array($savedRegions[$tabId][$regionName] ?? null) ? $savedRegions[$tabId][$regionName] : [];
-                foreach (array_values(array_unique(array_intersect(array_filter($savedRegionWidgets, 'is_string'), array_keys($widgets)))) as $id) {
-                    if (isset($placed[$id]) || in_array($id, $parked, true)) continue;
-                    if (($widgets[$id]['placement'] ?? 'region') !== 'any' && ($widgets[$id]['region'] ?? '') !== $regionName) continue;
-                    $regions[$tabId][$regionName][] = $id;
+
+        $placed = array_fill_keys($parked, true);
+        $suggestedTabs = [];
+        $requestedRegions = is_array($input['regions'] ?? null) ? $input['regions'] : [];
+        foreach ($inputTabs as $tab) {
+            if (! is_array($requestedRegions[$tab] ?? null)) continue;
+            foreach ($requestedRegions[$tab] as $region => $ids) {
+                if (! is_array($ids)) continue;
+                foreach ($ids as $id) {
+                    if (! is_string($id) || ! isset($widgets[$id]) || isset($placed[$id])) continue;
+                    $suggestedTabs[$id] ??= $tab;
+                    if (! isset($regions[$tab][$region]) || ! $this->widgetAllowsRegion($widgets[$id], $region)) continue;
+                    $regions[$tab][$region][] = $id;
                     $placed[$id] = true;
                 }
             }
         }
+
+        $layout = ['tabs' => $tabs, 'activeTab' => $activeTab, 'regions' => $regions, 'parked' => $parked, 'parkedTargets' => $parkedTargets];
+        if ($previous !== null) {
+            [$layout, $placed] = $this->retainUnsubmittedProviders($layout, $placed, $previous, $widgets);
+        }
+
         foreach ($widgets as $id => $widget) {
-            if (isset($placed[$id]) || in_array($id, $parked, true)) continue;
-            $tab = is_string($requestedTabs[$id] ?? null) && in_array($requestedTabs[$id], $tabs, true)
-                ? $requestedTabs[$id]
-                : (in_array($widget['tab'], $tabs, true) ? $widget['tab'] : ($tabs[0] ?? 'details'));
-            if (($widget['placement'] ?? 'region') !== 'any' && !isset($regions[$tab][$widget['region']])) {
-                $tab = in_array($widget['tab'], $tabs, true) ? $widget['tab'] : ($tabs[0] ?? 'details');
+            if (isset($placed[$id])) continue;
+            $tab = $suggestedTabs[$id] ?? $widget['tab'];
+            if ($widget['placement'] !== 'any' && ! isset($layout['regions'][$tab][$widget['region']])) {
+                $tab = $widget['tab'];
             }
-            $region = isset($regions[$tab][$widget['region']]) ? $widget['region'] : 'content';
-            $regions[$tab][$region][] = $id;
+            $region = isset($layout['regions'][$tab][$widget['region']]) ? $widget['region'] : 'content';
+            $layout['regions'][$tab][$region][] = $id;
         }
-        foreach ($parked as $id) {
-            $target = is_array($parkedTargets[$id] ?? null) ? $parkedTargets[$id] : [];
-            $tab = is_string($target['tab'] ?? null) && in_array($target['tab'], $tabs, true) ? $target['tab'] : ($widgets[$id]['tab'] ?? 'integrations');
-            if (($widgets[$id]['placement'] ?? 'region') !== 'any' && !isset($regions[$tab][$widgets[$id]['region']])) {
-                $tab = in_array($widgets[$id]['tab'], $tabs, true) ? $widgets[$id]['tab'] : ($tabs[0] ?? 'details');
+
+        return $layout;
+    }
+
+    /** Retain stored provider positions that the current editor could not submit. */
+    private function retainUnsubmittedProviders(array $layout, array $placed, array $previous, array $widgets): array
+    {
+        $isProviderId = static fn (mixed $id): bool => self::validWidgetId($id)
+            && ($widgets[$id]['kind'] ?? 'provider') === 'provider';
+
+        $previousParked = is_array($previous['parked'] ?? null) ? $previous['parked'] : [];
+        foreach (array_values($previousParked) as $position => $id) {
+            if (! $isProviderId($id) || isset($placed[$id])) continue;
+            array_splice($layout['parked'], $position, 0, [$id]);
+            $placed[$id] = true;
+            $target = $previous['parkedTargets'][$id] ?? null;
+            if (isset($widgets[$id])) {
+                $layout['parkedTargets'][$id] = $this->parkedTarget($target, $widgets[$id], $layout['tabs']);
+            } elseif (is_array($target) && is_string($target['tab'] ?? null) && is_string($target['region'] ?? null)
+                && isset($layout['regions'][$target['tab']][$target['region']])) {
+                $layout['parkedTargets'][$id] = ['tab' => $target['tab'], 'region' => $target['region']];
             }
-            $region = is_string($target['region'] ?? null) && isset($regions[$tab][$target['region']])
-                && (($widgets[$id]['placement'] ?? 'region') === 'any' || $target['region'] === $widgets[$id]['region'])
-                ? $target['region'] : (isset($regions[$tab][$widgets[$id]['region']]) ? $widgets[$id]['region'] : 'content');
-            $parkedTargets[$id] = ['tab' => $tab, 'region' => $region];
         }
-        return ['tabs' => $tabs, 'activeTab' => in_array($saved['activeTab'] ?? null, $tabs, true) ? $saved['activeTab'] : ($tabs[0] ?? 'details'), 'regions' => $regions, 'parked' => $parked, 'parkedTargets' => $parkedTargets, 'widgetDefinitions' => $widgets];
+
+        foreach ($layout['regions'] as $tab => $regions) {
+            foreach (array_keys($regions) as $region) {
+                $previousIds = $previous['regions'][$tab][$region] ?? null;
+                if (! is_array($previousIds)) continue;
+                foreach (array_values($previousIds) as $position => $id) {
+                    if (! $isProviderId($id) || isset($placed[$id])) continue;
+                    if (isset($widgets[$id]) && ! $this->widgetAllowsRegion($widgets[$id], $region)) continue;
+                    array_splice($layout['regions'][$tab][$region], $position, 0, [$id]);
+                    $placed[$id] = true;
+                }
+            }
+        }
+
+        return [$layout, $placed];
+    }
+
+    private function widgetAllowsRegion(array $widget, string $region): bool
+    {
+        return $widget['placement'] === 'any' || $widget['region'] === $region;
+    }
+
+    private static function validWidgetId(mixed $id): bool
+    {
+        return is_string($id) && preg_match('/^[a-zA-Z][a-zA-Z0-9_.-]{0,119}$/', $id) === 1;
+    }
+
+    private function parkedTarget(mixed $target, array $widget, array $inputTabs): array
+    {
+        $target = is_array($target) ? $target : [];
+        $tab = is_string($target['tab'] ?? null) && in_array($target['tab'], $inputTabs, true) ? $target['tab'] : $widget['tab'];
+        $regions = $this->regionsForTab($tab);
+        if ($widget['placement'] !== 'any' && ! in_array($widget['region'], $regions, true)) {
+            $tab = $widget['tab'];
+            $regions = $this->regionsForTab($tab);
+        }
+        $region = is_string($target['region'] ?? null) && in_array($target['region'], $regions, true)
+            && $this->widgetAllowsRegion($widget, $target['region'])
+            ? $target['region'] : (in_array($widget['region'], $regions, true) ? $widget['region'] : 'content');
+        return ['tab' => $tab, 'region' => $region];
     }
 
     private function widget(string $id, string $tabId, ?string $returnRegion = null, ?string $returnTab = null): string

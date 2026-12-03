@@ -10,6 +10,7 @@ use Leantime\Core\Exceptions\ValidationException;
 use Leantime\Domain\Plugins\Permissions\PluginsPermissions;
 use Leantime\Domain\Setting\Services\Setting as SettingService;
 use Leantime\Domain\Plugins\Services\Plugins as PluginService;
+use Leantime\Plugins\LeanLib\Services\CompanySettingsEditor;
 use Leantime\Plugins\LeanLib\Services\TodoSectionRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoFieldRegistry;
 use Leantime\Plugins\LeanLib\Services\TodoProviderDiscovery;
@@ -297,60 +298,8 @@ class Settings extends Controller
                 'parkedTargets.*.tab' => ['required_with:parkedTargets.*', 'string', 'max:48', 'regex:/^(details|apiKeys|integrations)$/'],
                 'parkedTargets.*.region' => ['required_with:parkedTargets.*', 'string', 'max:40', 'regex:/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/'],
             ]);
-            $tabs = array_values(array_unique(array_intersect($validated['tabs'], ['details', 'apiKeys', 'integrations'])));
-            $activeTab = in_array($validated['activeTab'], $tabs, true) ? $validated['activeTab'] : ($tabs[0] ?? 'details');
-            if ($tabs === []) $tabs = ['details'];
-            $widgetDefinitions = app(\Leantime\Plugins\LeanLib\Services\CompanySettingsEditor::class)->widgetDefinitions();
-            $availableWidgets = array_keys($widgetDefinitions);
-            $parkableWidgets = array_keys(array_filter($widgetDefinitions, static fn (array $widget): bool => $widget['parkable']));
-            $parked = array_values(array_unique(array_intersect($validated['parked'] ?? [], $parkableWidgets)));
-            $parkedTargets = [];
-            $regions = [];
-            $placedWidgets = [];
-            foreach ($parked as $widgetId) {
-                $definition = $widgetDefinitions[$widgetId];
-                $target = $validated['parkedTargets'][$widgetId] ?? [];
-                $tab = is_string($target['tab'] ?? null) && in_array($target['tab'], $tabs, true) ? $target['tab'] : ($definition['tab'] ?? $tabs[0]);
-                $allowedRegions = app(\Leantime\Plugins\LeanLib\Services\CompanySettingsEditor::class)->regionsForTab($tab);
-                if (($definition['placement'] ?? 'region') !== 'any' && !in_array($definition['region'] ?? 'content', $allowedRegions, true)) {
-                    $tab = in_array($definition['tab'] ?? null, $tabs, true) ? $definition['tab'] : $tabs[0];
-                    $allowedRegions = app(\Leantime\Plugins\LeanLib\Services\CompanySettingsEditor::class)->regionsForTab($tab);
-                }
-                $region = is_string($target['region'] ?? null) && in_array($target['region'], $allowedRegions, true)
-                    && (($definition['placement'] ?? 'region') === 'any' || $target['region'] === ($definition['region'] ?? 'content'))
-                    ? $target['region'] : (in_array($definition['region'] ?? 'content', $allowedRegions, true) ? $definition['region'] : 'content');
-                $parkedTargets[$widgetId] = ['tab' => $tab, 'region' => $region];
-            }
-            foreach ($tabs as $tab) {
-                foreach ($validated['regions'][$tab] ?? [] as $regionName => $requested) {
-                    if (!is_string($regionName) || !preg_match('/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/', $regionName) || !is_array($requested)) continue;
-                    $allowedRegions = app(\Leantime\Plugins\LeanLib\Services\CompanySettingsEditor::class)->regionsForTab($tab);
-                    if (!in_array($regionName, $allowedRegions, true)) continue;
-                    foreach (array_values(array_unique(array_intersect($requested, $availableWidgets))) as $widgetId) {
-                        if (in_array($widgetId, $parked, true) || in_array($widgetId, $placedWidgets, true)) continue;
-                        $definition = $widgetDefinitions[$widgetId];
-                        if (($definition['placement'] ?? 'region') !== 'any' && ($definition['region'] ?? '') !== $regionName) continue;
-                        if (!isset($regions[$tab][$regionName])) $regions[$tab][$regionName] = [];
-                        $regions[$tab][$regionName][] = $widgetId;
-                        $placedWidgets[] = $widgetId;
-                    }
-                }
-            }
-            foreach ($availableWidgets as $id) {
-                if (in_array($id, $parked, true)) continue;
-                $definition = $widgetDefinitions[$id] ?? [];
-                if (!in_array($id, $placedWidgets, true)) {
-                    $preferredTab = $definition['tab'] ?? 'integrations';
-                    $tab = in_array($preferredTab, $tabs, true) ? $preferredTab : $tabs[0];
-                    $regionName = $definition['region'] ?? 'content';
-                    if (!isset($regions[$tab][$regionName])) $regionName = 'content';
-                    $regions[$tab][$regionName][] = $id;
-                    $placedWidgets[] = $id;
-                }
-            }
-            $ok = $this->settings->saveSetting('leantimelib.gui.companySettings', json_encode([
-                'tabs' => $tabs, 'activeTab' => $activeTab, 'regions' => $regions, 'parked' => $parked, 'parkedTargets' => $parkedTargets,
-            ], JSON_THROW_ON_ERROR));
+            $layout = app(CompanySettingsEditor::class)->layoutForSave($validated);
+            $ok = $this->settings->saveSetting(CompanySettingsEditor::LAYOUT_SETTING, json_encode($layout, JSON_THROW_ON_ERROR));
             return response()->json($ok ? ['saved' => true] : ['error' => 'Company settings layout could not be saved.'], $ok ? 200 : 500);
         } catch (ValidationException $exception) {
             return response()->json(['error' => 'The company settings layout was invalid.', 'errors' => $exception->getErrorData()], 422);
