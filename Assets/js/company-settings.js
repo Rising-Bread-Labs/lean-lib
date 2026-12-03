@@ -25,14 +25,16 @@
         const stash = root.querySelector('[data-company-widget-stash]');
         const detailsPanel = panels.get('details');
         const detailsForm = detailsPanel && detailsPanel.querySelector('form input[name="saveSettings"]')?.closest('form');
+        const detailWidgets = [];
         const sectionIds = [
             'company.details.profile',
             'company.details.defaults',
             'company.details.notifications',
             'company.details.notificationRelevance'
         ];
-        if (detailsForm) {
+        if (detailsForm && stash) {
             if (!detailsForm.id) detailsForm.id = 'leantimelib-company-settings-form';
+            const nativeControls = new Set(detailsForm.elements);
             const headings = Array.from(detailsForm.querySelectorAll(':scope > h4.widgettitle'));
             headings.forEach((heading, index) => {
                 const id = sectionIds[index];
@@ -47,11 +49,14 @@
                     widget.appendChild(node);
                     node = next;
                 }
-                widget.querySelectorAll('input, select, textarea, button').forEach((control) => control.setAttribute('form', detailsForm.id));
-                if (stash) stash.appendChild(widget);
+                widget.querySelectorAll('input, select, textarea, button, fieldset, object, output').forEach((control) => {
+                    if (nativeControls.has(control)) control.setAttribute('form', detailsForm.id);
+                });
+                stash.appendChild(widget);
+                detailWidgets.push(widget);
             });
             const saveButton = detailsForm.querySelector('#saveBtn');
-            if (saveButton && stash && !root.querySelector('[data-company-live-widget="company.details.save"]')) {
+            if (saveButton && !root.querySelector('[data-company-live-widget="company.details.save"]')) {
                 const widget = document.createElement('div');
                 widget.dataset.companyLiveWidget = 'company.details.save';
                 saveButton.setAttribute('form', detailsForm.id);
@@ -96,6 +101,13 @@
                     if (providerNode) zone.appendChild(providerNode);
                 });
             });
+        });
+        // Leantime saves company details as one form. Keep parked settings in
+        // its payload so saving visible settings preserves their current values.
+        detailWidgets.forEach((widget) => {
+            if (widget.parentElement !== stash) return;
+            widget.hidden = true;
+            detailsForm.appendChild(widget);
         });
         if (stash) stash.remove();
         root.dataset.leantimelibCompanyLayoutApplied = '1';
