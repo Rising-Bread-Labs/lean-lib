@@ -14,6 +14,7 @@
         let saveTimer = null;
         let saving = false;
         let saveAgain = false;
+        let pendingReset = null;
         let draggedChanged = false;
         let draggedTodoContentWidget = null;
 
@@ -214,7 +215,7 @@
         }
 
         function scheduleSave(immediate) {
-            if (!isGlobal) return;
+            if (!isGlobal || pendingReset) return;
             if (hasBlankNewSection()) {
                 setStatus('Name the new section or leave it blank to discard it.', 'pending');
                 return;
@@ -269,7 +270,8 @@
         }
 
         async function saveSettings() {
-            if (!isGlobal) return;
+            saveTimer = null;
+            if (!isGlobal || pendingReset) return;
             if (saving) { saveAgain = true; return; }
             if (hasBlankNewSection()) return;
             syncPlacementInputs();
@@ -300,7 +302,9 @@
                 console.error('[LeanLib settings autosave]', error);
             } finally {
                 saving = false;
-                if (saveAgain) {
+                if (pendingReset) {
+                    pendingReset();
+                } else if (saveAgain) {
                     saveAgain = false;
                     scheduleSave(true);
                 }
@@ -308,31 +312,42 @@
         }
 
         function resetLayout(button) {
-            if (!isGlobal || !button) return;
+            if (!isGlobal || !button || pendingReset) return;
+            const resumeSaveOnFailure = saveTimer !== null || saveAgain;
             window.clearTimeout(saveTimer);
-            if (saving) {
-                saveAgain = false;
-                window.setTimeout(function () { resetLayout(button); }, 100);
-                return;
-            }
-            button.disabled = true;
+            saveTimer = null;
+            saveAgain = false;
+            const enabledControls = Array.from(form.elements).filter((control) => !control.disabled
+                && control.type !== 'hidden' && control.matches('button, input, select, textarea'));
+            const wasInert = workspace.inert;
+            pendingReset = async function () {
+                setStatus('Restoring To-do layout defaults…', 'saving');
+                const body = new FormData();
+                const csrf = form.querySelector('input[name="_token"]');
+                if (csrf) body.append('_token', csrf.value);
+                body.append('resetLayout', '1');
+                try {
+                    const response = await fetch(form.action, {
+                        method: 'POST', credentials: 'same-origin',
+                        headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: body
+                    });
+                    const result = await response.json().catch(function () { return {}; });
+                    if (!response.ok || result.reset !== true) throw new Error(result.error || result.message || 'The server did not confirm the reset.');
+                    window.location.reload();
+                } catch (error) {
+                    pendingReset = null;
+                    workspace.inert = wasInert;
+                    enabledControls.forEach((control) => { control.disabled = false; });
+                    if (document.activeElement === document.body) button.focus();
+                    setStatus(error.message, 'error');
+                    console.error('[LeanLib settings reset]', error);
+                    if (resumeSaveOnFailure) scheduleSave();
+                }
+            };
+            workspace.inert = true;
+            enabledControls.forEach((control) => { control.disabled = true; });
             setStatus('Restoring To-do layout defaults…', 'saving');
-            const body = new FormData();
-            const csrf = form.querySelector('input[name="_token"]');
-            if (csrf) body.append('_token', csrf.value);
-            body.append('resetLayout', '1');
-            fetch(form.action, {
-                method: 'POST', credentials: 'same-origin',
-                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: body
-            }).then(async function (response) {
-                const result = await response.json().catch(function () { return {}; });
-                if (!response.ok || result.reset !== true) throw new Error(result.error || result.message || 'The server did not confirm the reset.');
-                window.location.reload();
-            }).catch(function (error) {
-                button.disabled = false;
-                setStatus(error.message, 'error');
-                console.error('[LeanLib settings reset]', error);
-            });
+            if (!saving) pendingReset();
         }
 
         function discardNewSection(section) {
