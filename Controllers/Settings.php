@@ -228,7 +228,7 @@ class Settings extends Controller
             ->title('lean-lib')
             ->description('One place to manage how enabled Leantime plugins and native interface components fit together.')
             ->footer(true)
-            ->footerAction('Check for updates', BASE_URL.'/LeanLib/plugins/check-for-updates', csrf_token())
+            ->footerAction('Refresh metadata', BASE_URL.'/LeanLib/plugins/check-for-updates', csrf_token())
             ->insert(
                 SettingsPageBlock::section('General improvements', 'Optional changes to Leantime’s navigation and onboarding.'),
                 SettingsPageBlock::checkbox('fastOnboarding', 'Fast Onboarding', 'Skip appearance and schedule steps, avoid creating a starter “My Project,” and let users adjust their schedule later in Profile settings.'),
