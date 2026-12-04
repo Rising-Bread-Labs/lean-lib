@@ -1,10 +1,10 @@
 {
-  "version": "0.28.0",
-  "base": "26748d7262b15b38e1904a86ae3d1cc26c4889d1",
+  "version": "0.28.1",
+  "base": "4400c1713b1d5a290d1ecc2d96bcbe611ef47677",
   "requiredPullRequests": [
     {
-      "number": 61,
-      "mergeCommit": "0151324737e39551dc42a07b1790e10c0d7dbbda"
+      "number": 77,
+      "mergeCommit": "4aeae75ea30675a985868ea0c3aadbd302f3c8f3"
     }
   ]
 }
