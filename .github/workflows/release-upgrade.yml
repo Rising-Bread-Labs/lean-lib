@@ -130,7 +130,14 @@ jobs:
         working-directory: ${{ runner.temp }}/leanlib-release/
         run: sha256sum --check SHA256SUMS
       - name: Prepare browser and pinned host images
-        run: ./prepare-ci.sh
+        shell: bash
+        run: |
+          if [[ -f ./prepare-ci.sh ]]; then
+            ./prepare-ci.sh
+          else
+            npm ci
+            ./install-ci-browser.sh
+          fi
       - name: Test the release archive
         env:
           LEANLIB_SMOKE_PACKAGE: ${{ runner.temp }}/leanlib-release/${{ needs.package.outputs.archive }}
