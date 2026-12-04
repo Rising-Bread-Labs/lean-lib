@@ -13,7 +13,7 @@ fi
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 shopt -s nullglob
 browser_tests=(../*.test.cjs)
-if [[ -z "${LEANLIB_SMOKE_UPGRADE_FROM:-}" && -z "$package" ]] && (( ${#browser_tests[@]} > 0 )); then
+if [[ -z "${LEANLIB_SMOKE_UPGRADE_VERSION:-}" && -z "$package" ]] && (( ${#browser_tests[@]} > 0 )); then
     NODE_PATH="$PWD/node_modules" CHROMIUM_EXECUTABLE="${LEANLIB_CHROMIUM_EXECUTABLE:-}" \
         node --test "${browser_tests[@]}"
 fi
@@ -37,11 +37,15 @@ trap cleanup EXIT
 # Stage plugin packages before Leantime can cache its view namespaces.
 fixture_started=$SECONDS
 runtime=(Assets Controllers Services Templates dist composer.json register.php routes.php)
-if [[ -n "${LEANLIB_SMOKE_UPGRADE_FROM:-}" ]]; then
+if [[ -n "${LEANLIB_SMOKE_UPGRADE_VERSION:-}" ]]; then
     installed="$LEANLIB_SMOKE_OUTPUT/installed"
     candidate="$LEANLIB_SMOKE_OUTPUT/candidate"
     mkdir -p "$installed/LeanLib" "$candidate"
-    git -C ../.. archive "$LEANLIB_SMOKE_UPGRADE_FROM" "${runtime[@]}" | tar -xf - -C "$installed/LeanLib"
+    if [[ -n "${LEANLIB_SMOKE_UPGRADE_ARCHIVE:-}" ]]; then
+        tar -xzf "$LEANLIB_SMOKE_UPGRADE_ARCHIVE" -C "$installed/LeanLib" --strip-components=1 LeanLib
+    else
+        git -C ../.. archive "$LEANLIB_SMOKE_UPGRADE_FROM" "${runtime[@]}" | tar -xf - -C "$installed/LeanLib"
+    fi
     if [[ -n "$package" ]]; then
         tar -xzf "$package" -C "$candidate" --strip-components=1 LeanLib
     else

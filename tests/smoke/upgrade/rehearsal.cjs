@@ -9,6 +9,7 @@ const password = 'Disposable-Upgrade-Pass-483';
 const packageName = 'lean-lib';
 const project = process.env.LEANLIB_SMOKE_PROJECT;
 const output = process.env.LEANLIB_SMOKE_OUTPUT;
+const baselineVersion = process.env.LEANLIB_SMOKE_UPGRADE_VERSION;
 const installed = 'installed/LeanLib';
 
 function compose(...args) {
@@ -46,7 +47,7 @@ function retainedSetting() {
 
 test('updates the folder package while preserving the native registration and saved settings', async ({ page, baseURL }) => {
     if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(baseURL || '') ||
-        !/^leanlib-smoke-\d+-\d+$/.test(project || '') || !output || !process.env.LEANLIB_SMOKE_UPGRADE_FROM) {
+        !/^leanlib-smoke-\d+-\d+$/.test(project || '') || !output || !baselineVersion) {
         throw new Error('Start the disposable upgrade stack with tests/smoke/upgrade/run.sh.');
     }
     await page.context().route('**/*', (route) => new URL(route.request().url()).origin === baseURL
@@ -55,7 +56,7 @@ test('updates the folder package while preserving the native registration and sa
 
     const historical = manifest(installed);
     const candidate = manifest('candidate');
-    expect(historical.version).toBe('0.27.1');
+    expect(historical.version).toBe(baselineVersion);
     expect(historical.name).toBe(packageName);
     expect(candidate.name).toBe(packageName);
 
@@ -90,7 +91,8 @@ test('updates the folder package while preserving the native registration and sa
         await expect(page).not.toHaveURL(/\/auth\/login(?:\?|$)/);
 
         expect((await page.goto('/LeanLib/settings')).status()).toBe(200);
-        await expect(settingsApi).toHaveAttribute('data-settings-api-version', '2');
+        const historicalApi = process.env.LEANLIB_SMOKE_UPGRADE_ARCHIVE ? /^[1-9]\d*$/ : '2';
+        await expect(settingsApi).toHaveAttribute('data-settings-api-version', historicalApi);
         await expect(fastOnboarding).not.toBeChecked();
         const [save] = await Promise.all([
             page.waitForResponse((response) => response.request().method() === 'POST' &&
@@ -142,7 +144,10 @@ test('updates the folder package while preserving the native registration and sa
         await expect(manager).toHaveCount(1);
         await expect(manager.locator('[data-plugin-manager-content=LeanLib]')).toHaveCount(1);
         await manager.getByRole('button', { name: 'Refresh metadata', exact: true }).click();
-        await expect(manager.locator('[data-plugin-metadata-status]')).toContainText('Refreshed metadata for 1 plugin(s)');
+        const success = candidate.version === historical.version
+            ? /^Refreshed metadata for (?:1 plugin\(s\)|0 plugin\(s\). 1 already current)/
+            : /^Refreshed metadata for 1 plugin\(s\)/;
+        await expect(manager.locator('[data-plugin-metadata-status]')).toHaveText(success);
         expect(registration()).toBe(before);
         expect(metadata()).toEqual([candidate.version, candidate.homepage]);
         expect(retainedSetting()).toBe('1');
