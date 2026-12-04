@@ -115,7 +115,7 @@ EventDispatcher::add_filter_listener(
 );
 ```
 
-Each entry needs `apiVersion: 1`, the exact Leantime folder ID in `pluginId`, and a trusted `render` callback that returns HTML. LeanLib uses the first valid definition for the selected enabled plugin. The renderer receives that `pluginId` and `scope` set to `plugin-manager`. On provider write routes, authorize the action, verify the CSRF token, and validate the submission. Escape untrusted data in the renderer. The plugin's settings link is available separately when present.
+Each entry needs the `apiVersion` shown above, the exact Leantime folder ID in `pluginId`, and a trusted `render` callback that returns HTML. LeanLib uses the first valid definition for the selected enabled plugin. The renderer receives that `pluginId` and `scope` set to `plugin-manager`. On provider write routes, authorize the action, verify the CSRF token, and validate the submission. Escape untrusted data in the renderer. The plugin's settings link is available separately when present.
 
 Selecting another plugin or using browser history can replace the detail HTML without reloading the page. Use normal links and forms for core actions. If you add JavaScript, load it outside the fragment and delegate events from a stable ancestor so it continues to work when the detail HTML changes. Inline scripts in the replacement HTML do not run. Put interactions that need their own page initialization on the provider's settings route.
 

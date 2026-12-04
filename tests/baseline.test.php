@@ -27,6 +27,25 @@ verify(GuiSurfaceRegistry::API_VERSION === 2, 'GUI surface providers use API v2.
 verify(SettingsPage::API_VERSION === 3 && SettingsPageRenderer::API_VERSION === SettingsPage::API_VERSION,
     'Shared settings providers use API v3 across the builder and renderer.');
 
+$guide = file_get_contents(__DIR__.'/../PLUGIN_DEVELOPMENT.md');
+$documentedApis = [
+    ['Shared plugin settings page', 'Settings API', SettingsPage::API_VERSION, false],
+    ['Library plugin manager detail content', 'Plugin Manager Content API', PluginManagerRegistry::API_VERSION, true],
+    ['GUI customization surfaces', 'GUI surface API', GuiSurfaceRegistry::API_VERSION, true],
+];
+
+foreach ($documentedApis as [$heading, $label, $version, $hasExampleVersion]) {
+    $sectionPattern = '/^## '.preg_quote($heading, '/').'\R(.*?)(?=^## |\z)/ms';
+    verify(preg_match($sectionPattern, $guide, $section) === 1, "The provider guide needs the {$heading} section.");
+    verify(preg_match('/\b'.preg_quote($label, '/').' v'.$version.'\b/', $section[1]) === 1,
+        "The provider guide should document {$label} v{$version}.");
+    if ($hasExampleVersion) {
+        preg_match_all("/'apiVersion'\s*=>\s*([0-9]+)\b/", $section[1], $example);
+        verify($example[1] !== [] && array_unique($example[1]) === [(string) $version],
+            "The {$heading} examples should use API version {$version}.");
+    }
+}
+
 $root = sys_get_temp_dir().'/leanlib-preflight-'.bin2hex(random_bytes(8));
 $fixtures = ['SmokeAbsent', 'SmokeRenderFailure', 'SmokeInvalid'];
 
