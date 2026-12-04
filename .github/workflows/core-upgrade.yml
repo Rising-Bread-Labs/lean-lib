@@ -1,0 +1,48 @@
+name: Leantime core upgrade rehearsal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/core-upgrade.yml
+      - tests/smoke/compose.yaml
+      - tests/smoke/run.sh
+      - tests/smoke/upgrade/core-baseline.compose.yaml
+      - tests/smoke/upgrade/rehearsal.cjs
+      - tests/smoke/upgrade/run.sh
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    name: Packaged LeanLib across a Leantime core upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/smoke/package-lock.json
+      - name: Package LeanLib once for both host versions
+        shell: bash
+        run: |
+          version="$(node scripts/set-release-version.mjs --check)"
+          package="$RUNNER_TEMP/LeanLib-$version.tar.gz"
+          ./scripts/package-release.sh "$version" "$package"
+          (cd "$RUNNER_TEMP" && sha256sum "LeanLib-$version.tar.gz" > SHA256SUMS)
+          {
+            printf 'LEANLIB_SMOKE_UPGRADE_VERSION=%s\n' "$version"
+            printf 'LEANLIB_SMOKE_UPGRADE_ARCHIVE=%s\n' "$package"
+          } >> "$GITHUB_ENV"
+      - name: Prepare browser and candidate host images
+        working-directory: tests/smoke
+        run: ./prepare-ci.sh
+      - name: Rehearse the core upgrade
+        env:
+          LEANLIB_SMOKE_CORE_UPGRADE: '1'
+        run: ./tests/smoke/upgrade/run.sh

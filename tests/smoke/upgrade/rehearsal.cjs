@@ -10,6 +10,7 @@ const packageName = 'lean-lib';
 const project = process.env.LEANLIB_SMOKE_PROJECT;
 const output = process.env.LEANLIB_SMOKE_OUTPUT;
 const baselineVersion = process.env.LEANLIB_SMOKE_UPGRADE_VERSION;
+const coreUpgrade = process.env.LEANLIB_SMOKE_CORE_UPGRADE === '1';
 const installed = 'installed/LeanLib';
 
 function compose(...args) {
@@ -45,7 +46,29 @@ function retainedSetting() {
     return query("SELECT `value` FROM zp_settings WHERE `key`='leantimelib.ui.fastOnboarding'");
 }
 
-test('updates the folder package while preserving the native registration and saved settings', async ({ page, baseURL }) => {
+function coreVersions() {
+    const [app, database] = compose('exec', '-T', 'web', 'php', '-r', String.raw`
+        require 'app/Core/Configuration/AppSettings.php';
+        $settings = new \Leantime\Core\Configuration\AppSettings();
+        echo $settings->appVersion, "\t", $settings->dbVersion;
+    `).split('\t');
+    return { app, database };
+}
+
+function storedDatabaseVersion() {
+    return query("SELECT `value` FROM zp_settings WHERE `key`='db-version'");
+}
+
+async function login(page) {
+    await page.goto('/auth/login');
+    await page.locator('#username').fill(owner);
+    await page.locator('#password').fill(password);
+    await page.locator('input[name=login]').click();
+    await expect(page).not.toHaveURL(/\/auth\/login(?:\?|$)/);
+}
+
+test(coreUpgrade ? 'preserves enabled LeanLib and saved settings across a Leantime core migration'
+    : 'updates the folder package while preserving the native registration and saved settings', async ({ page, baseURL }) => {
     if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(baseURL || '') ||
         !/^leanlib-smoke-\d+-\d+$/.test(project || '') || !output || !baselineVersion) {
         throw new Error('Start the disposable upgrade stack with tests/smoke/upgrade/run.sh.');
@@ -55,7 +78,7 @@ test('updates the folder package while preserving the native registration and sa
         : route.abort());
 
     const historical = manifest(installed);
-    const candidate = manifest('candidate');
+    const candidate = coreUpgrade ? historical : manifest('candidate');
     expect(historical.version).toBe(baselineVersion);
     expect(historical.name).toBe(packageName);
     expect(candidate.name).toBe(packageName);
@@ -84,11 +107,7 @@ test('updates the folder package while preserving the native registration and sa
         expect(registration()).toMatch(/^\d+\t1\t[^\t]+\t[^\t]*\tfolder$/);
         expect(metadata()).toEqual([historical.version, historical.homepage]);
 
-        await page.goto('/auth/login');
-        await page.locator('#username').fill(owner);
-        await page.locator('#password').fill(password);
-        await page.locator('input[name=login]').click();
-        await expect(page).not.toHaveURL(/\/auth\/login(?:\?|$)/);
+        await login(page);
 
         expect((await page.goto('/LeanLib/settings')).status()).toBe(200);
         const historicalApi = process.env.LEANLIB_SMOKE_UPGRADE_ARCHIVE ? /^[1-9]\d*$/ : '2';
@@ -117,17 +136,42 @@ test('updates the folder package while preserving the native registration and sa
     });
 
     const before = registration();
-    await test.step('replace the stopped web service’s package without reinstalling it', async () => {
-        compose('stop', 'web');
-        renameSync(join(output, installed), join(output, 'historical'));
-        renameSync(join(output, 'candidate'), join(output, installed));
-        compose('up', '--detach', '--wait', '--wait-timeout', '60', '--no-recreate', 'web');
-        host(baseURL, 'cache:clearAll');
-        compose('restart', 'web');
+    await test.step(coreUpgrade ? 'replace the web image and migrate the existing database'
+        : 'replace the stopped web service’s package without reinstalling it', async () => {
+        if (coreUpgrade) {
+            const database = compose('ps', '--quiet', 'database');
+            expect(database).not.toBe('');
+            const oldCore = coreVersions();
+            expect(storedDatabaseVersion()).toBe(oldCore.database);
+            await page.goto('about:blank');
+            compose('up', '--detach', '--no-deps', '--force-recreate', 'web');
+            const newCore = coreVersions();
+            expect(newCore.app.localeCompare(oldCore.app, 'en', { numeric: true })).toBeGreaterThan(0);
+            expect(newCore.database.localeCompare(oldCore.database, 'en', { numeric: true })).toBeGreaterThan(0);
+            expect(storedDatabaseVersion()).toBe(oldCore.database);
+            host(baseURL, 'db:migrate');
+            expect(storedDatabaseVersion()).toBe(newCore.database);
+            expect(compose('ps', '--quiet', 'database')).toBe(database);
+            const verification = JSON.parse(host(baseURL, 'plugin:verify', 'LeanLib', '--json').split('\n').at(-1));
+            expect(verification).toMatchObject({ ok: true, composer: { name: packageName, version: historical.version } });
+            console.log(`Leantime ${oldCore.app} → ${newCore.app}, database ${oldCore.database} → ${newCore.database}, LeanLib ${historical.version}`);
+        } else {
+            compose('stop', 'web');
+            renameSync(join(output, installed), join(output, 'historical'));
+            renameSync(join(output, 'candidate'), join(output, installed));
+            compose('up', '--detach', '--wait', '--wait-timeout', '60', '--no-recreate', 'web');
+            host(baseURL, 'cache:clearAll');
+            compose('restart', 'web');
+        }
         compose('up', '--detach', '--wait', '--wait-timeout', '60', '--no-recreate');
         expect('http://' + compose('port', 'gateway', '8080')).toBe(baseURL);
         expect(registration()).toBe(before);
         expect(metadata()).toEqual([historical.version, historical.homepage]);
+        if (coreUpgrade) {
+            console.log('LeanLib retained its enabled folder registration.');
+            await page.context().clearCookies();
+            await login(page);
+        }
     });
 
     await test.step('verify updated rendering and refresh display metadata in the browser', async () => {

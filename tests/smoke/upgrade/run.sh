@@ -2,6 +2,10 @@
 set -euo pipefail
 
 upgrade_dir="$(dirname -- "${BASH_SOURCE[0]}")"
+if [[ "${LEANLIB_SMOKE_CORE_UPGRADE:-}" == 1 && -z "${LEANLIB_SMOKE_UPGRADE_ARCHIVE:-}" ]]; then
+    printf 'A verified LeanLib archive is required for the core upgrade rehearsal.\n' >&2
+    exit 1
+fi
 if [[ -n "${LEANLIB_SMOKE_UPGRADE_ARCHIVE:-}" || -n "${LEANLIB_SMOKE_UPGRADE_VERSION:-}" ]]; then
     node "$upgrade_dir/baseline.mjs" verify "${LEANLIB_SMOKE_UPGRADE_VERSION:-}" "${LEANLIB_SMOKE_UPGRADE_ARCHIVE:-}"
     LEANLIB_SMOKE_UPGRADE_ARCHIVE="$(realpath -- "$LEANLIB_SMOKE_UPGRADE_ARCHIVE")"
