@@ -46,7 +46,9 @@ if [[ -n "${LEANLIB_SMOKE_UPGRADE_VERSION:-}" ]]; then
     else
         git -C ../.. archive "$LEANLIB_SMOKE_UPGRADE_FROM" "${runtime[@]}" | tar -xf - -C "$installed/LeanLib"
     fi
-    if [[ -n "$package" ]]; then
+    if [[ "${LEANLIB_SMOKE_CORE_UPGRADE:-}" == 1 ]]; then
+        compose+=(--file upgrade/core-baseline.compose.yaml)
+    elif [[ -n "$package" ]]; then
         tar -xzf "$package" -C "$candidate" --strip-components=1 LeanLib
     else
         cp -R "${runtime[@]/#/../../}" "$candidate/"
