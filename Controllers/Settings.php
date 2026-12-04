@@ -407,6 +407,19 @@ class Settings extends Controller
             $this->tpl->setNotification('Leantime could not complete this plugin action. Check the application log.', 'error');
         }
 
+        if ($successfulAction !== null) {
+            try {
+                // Native actions clear before writing. Discard caches rebuilt during the write.
+                $plugins->clearCache();
+            } catch (Throwable $exception) {
+                Log::warning('Leantime Library could not clear the cache after a successful plugin action.', [
+                    'action' => $successfulAction,
+                    'plugin_folder' => $folder,
+                    'exception_class' => $exception::class,
+                ]);
+            }
+        }
+
         $nativeReturn = PluginManagerLocation::nativeAfterSelfAction($folder, $successfulAction);
 
         return $nativeReturn === null ? $this->managerRedirect($folder) : Frontcontroller::redirect($nativeReturn);
