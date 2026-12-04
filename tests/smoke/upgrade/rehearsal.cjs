@@ -61,6 +61,9 @@ test('updates the folder package while preserving the native registration and sa
 
     const fastOnboarding = page.getByRole('checkbox', { name: 'Fast Onboarding' });
     const settingsApi = page.locator('[data-settings-api-version]');
+    const surfaces = page.locator('[data-gui-surface-selector]');
+    const companyLayout = page.locator('[data-company-editor]');
+    const parkedLogo = companyLayout.locator('[data-company-region="parked"] > [data-company-widget="company.logo"]');
     await test.step('install and enable the historical package and save a setting', async () => {
         await page.goto('/install');
         const form = page.locator('form.registrationForm');
@@ -98,6 +101,19 @@ test('updates the folder package while preserving the native registration and sa
         expect(retainedSetting()).toBe('1');
     });
 
+    await test.step('save a Company Settings layout in the historical editor', async () => {
+        await surfaces.selectOption('company-settings');
+        await companyLayout
+            .locator('[data-company-region="details:sidebar"] > [data-company-widget="company.logo"]')
+            .locator('[data-company-park-widget]').click();
+        await companyLayout.getByRole('button', { name: 'Save company settings layout' }).click();
+        await expect(companyLayout.locator('[data-company-editor-status]')).toHaveText('Layout saved.');
+
+        await page.reload();
+        await surfaces.selectOption('company-settings');
+        await expect(parkedLogo).toBeVisible();
+    });
+
     const before = registration();
     await test.step('replace the stopped web service’s package without reinstalling it', async () => {
         compose('stop', 'web');
@@ -116,8 +132,14 @@ test('updates the folder package while preserving the native registration and sa
         expect((await page.goto('/LeanLib/settings')).status()).toBe(200);
         await expect(settingsApi).toHaveAttribute('data-settings-api-version', '3');
         await expect(fastOnboarding).toBeChecked();
+        await surfaces.selectOption('company-settings');
+        await expect(parkedLogo).toBeVisible();
+
         await page.goto('/setting/editCompanySettings?libraryPlugin=LeanLib#integrations');
+        await expect(page.locator('.companyTabs')).toHaveAttribute('data-leantimelib-company-layout-applied', '1');
+        await expect(page.locator('.companyTabs form:has([name="saveLogo"])')).toHaveCount(0);
         const manager = page.locator('[data-library-manager]');
+        await expect(manager).toHaveCount(1);
         await expect(manager.locator('[data-plugin-manager-content=LeanLib]')).toHaveCount(1);
         await manager.getByRole('button', { name: 'Refresh metadata', exact: true }).click();
         await expect(manager.locator('[data-plugin-metadata-status]')).toContainText('Refreshed metadata for 1 plugin(s)');
