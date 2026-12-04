@@ -9,6 +9,9 @@ on:
       candidate_sha:
         description: Full source commit SHA in the default branch history (required to publish)
         type: string
+      upgrade_from:
+        description: Published upgrade source version (defaults to the newest earlier stable release)
+        type: string
       publish:
         description: Publish the tested package as a GitHub release
         type: boolean
@@ -131,6 +134,34 @@ jobs:
       - name: Verify the archive checksum
         working-directory: ${{ runner.temp }}/leanlib-release/
         run: sha256sum --check SHA256SUMS
+      - name: Select and download the published upgrade source
+        if: github.event_name == 'workflow_dispatch' && matrix.scenario == 'folder upgrade'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
+        shell: bash
+        run: |
+          if [[ ! -f ./upgrade/baseline.mjs ]]; then
+            if [[ -n "$UPGRADE_FROM" ]]; then
+              echo "The selected commit does not support upgrading from a published archive." >&2
+              exit 1
+            fi
+            exit 0
+          fi
+          baseline="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -cs 'add // []' |
+            node ./upgrade/baseline.mjs select "$VERSION" "$UPGRADE_FROM")"
+          if [[ -n "$baseline" ]]; then
+            directory="$RUNNER_TEMP/leanlib-upgrade"
+            archive="LeanLib-$baseline.tar.gz"
+            gh release download "v$baseline" --repo "$GITHUB_REPOSITORY" \
+              --dir "$directory" --pattern "$archive" --pattern SHA256SUMS
+            {
+              printf 'LEANLIB_SMOKE_UPGRADE_VERSION=%s\n' "$baseline"
+              printf 'LEANLIB_SMOKE_UPGRADE_ARCHIVE=%s/%s\n' "$directory" "$archive"
+            } >> "$GITHUB_ENV"
+            printf 'Upgrade source is published LeanLib `%s`.\n' "$baseline" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Prepare browser and pinned host images
         shell: bash
         run: |
