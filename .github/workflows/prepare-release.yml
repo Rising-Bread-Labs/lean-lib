@@ -74,5 +74,5 @@ jobs:
             printf '%s\n' "$existing"
             exit 0
           fi
-          gh pr create --base "$DEFAULT_BRANCH" --head "$branch" --title "Prepare LeanLib $VERSION" \
+          gh pr create --base "$DEFAULT_BRANCH" --head "$branch" --title "Prepare LeanLib $VERSION" --label release:none \
             --body "Set the package and asset version to $VERSION and record the required pull requests. The Release candidate workflow verifies the recorded scope and tests the archive."

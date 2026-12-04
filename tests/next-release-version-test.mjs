@@ -122,13 +122,38 @@ if (args[0] === 'repo') {
     commit('Off-branch revision');
     git('tag', 'v0.29.0');
     git('switch', '-q', 'trunk');
-    expectFailure(/outside the first-parent history/, published('0.29.0'), {});
+    expectFailure(/outside the (?:first-parent )?history/, published('0.29.0'), {});
     writeFileSync(composer, '{"version":"1.0.0"}\n');
     commit('Prepare a version');
     expectFailure(/pending or mismatched version/, release, {});
     git('tag', 'v1.0.0');
     const replacement = commit('Break an approved API');
     expectVersion('2.0.0', published('1.0.0'), { [replacement]: [pr(13, replacement, 'release:major')] });
+
+    git('switch', '-qc', 'release-branch');
+    writeFileSync(composer, '{"version":"1.1.0"}\n');
+    commit('Prepare an approved source for publishing');
+    git('tag', '-am', 'Published side-parent release', 'v1.1.0');
+    git('switch', '-q', 'trunk');
+    const intervening = commit('Merge an unrelated PR while preparing the release');
+    git('merge', '--no-ff', '-qm', 'Merge the version PR', 'release-branch');
+    const releaseMerge = git('rev-parse', 'HEAD');
+    const sideParentRelease = published('1.1.0');
+    const remaining = {
+        [intervening]: [pr(14, intervening, 'release:none')],
+        [releaseMerge]: [pr(15, releaseMerge, 'release:none')],
+    };
+    // The published source already contains the breaking change and excludes the intervening PR.
+    expectVersion('', sideParentRelease, remaining);
+    expectVersion('1.1.1', sideParentRelease, {
+        ...remaining,
+        [intervening]: [pr(14, intervening, 'release:patch')],
+    });
+    const laterPatch = commit('Merge another fix after the version PR');
+    expectVersion('1.1.1', sideParentRelease, {
+        ...remaining,
+        [laterPatch]: [pr(16, laterPatch, 'release:patch')],
+    });
 } finally {
     rmSync(root, { recursive: true, force: true });
 }
