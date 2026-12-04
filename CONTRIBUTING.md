@@ -2,7 +2,13 @@
 
 ## Documentation
 
-Check examples against the code and verify links. Keep installation in the [README](README.md), provider contracts in [Plugin development](PLUGIN_DEVELOPMENT.md), and ownership decisions in [Architecture](ARCHITECTURE.md).
+Update affected documentation in the same pull request as the change. Link to the workflow, fixture, or API where it already defines a value.
+
+- Update the [README](README.md) when installation or user-facing behavior changes.
+- Update [Plugin development](PLUGIN_DEVELOPMENT.md) when a provider contract or example changes, and [Architecture](ARCHITECTURE.md) when ownership or host integration changes.
+- Update the [test guide](tests/README.md) or [release guide](RELEASING.md) when commands, prerequisites, or workflows change.
+
+Dependabot updates the [pinned smoke images](tests/smoke/compose.yaml), browser dependencies, and GitHub Actions through regular pull requests. Review changes to host requirements and extension points with the dependency bump. The fast suite runs on documentation and dependency PRs and checks local links and documented API versions. Review examples, behavioral claims, and external links against their sources.
 
 ## Code
 
