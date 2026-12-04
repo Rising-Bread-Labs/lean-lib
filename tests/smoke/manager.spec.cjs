@@ -337,12 +337,16 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
         await expect(page.getByRole('heading', { name: 'My Apps', exact: true })).toBeVisible();
         expect(query("SELECT enabled FROM zp_plugins WHERE foldername = 'LeanLib'")).toBe('0');
 
-        leantime('plugin:enable', names.LeanLib);
+        leantime('plugin:enable', names.LeanLib, '--domain=' + local);
+        expect(query("SELECT enabled FROM zp_plugins WHERE foldername = 'LeanLib'")).toBe('1');
         query(
             'INSERT INTO zp_role_permissions (roleId, permissionId) SELECT r.id, p.id ' +
             "FROM zp_roles r CROSS JOIN zp_permissions p WHERE r.name = 'readonly' AND p.permissionKey = 'plugins.manage'",
         );
         leantime('permissions:sync', '--domain=' + local);
+        // Start the delegated request with inventory rebuilt after the CLI's committed enable.
+        const version = query("SELECT version FROM zp_plugins WHERE foldername = 'LeanLib'");
+        expect(enabledPluginVersion('LeanLib', local, { primeInventory: true })).toBe(version);
 
         const delegated = await browser.newContext({ baseURL });
         await delegated.route('**/*', localRequestsOnly);
