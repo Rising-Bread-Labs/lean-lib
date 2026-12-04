@@ -23,11 +23,13 @@ Commit source, fixtures, tests, and relevant documentation. Keep credentials, da
 
 ## Releases
 
-Use [Semantic Versioning](https://semver.org/) for the package version.
+Give each PR one release impact label. If you cannot apply labels, state the impact in the PR description so a maintainer can label it before merging.
 
-- **Patch** for compatible bug fixes, security fixes, and runtime corrections.
-- **Minor** for new user or provider capabilities. Before `1.0.0`, an approved breaking change also uses a minor bump and needs a migration path and a release note.
-- **Major** for breaking public contracts after `1.0.0`. Release `1.0.0` when the public contracts are ready for stable support.
-- Documentation, test, and CI changes can go into the next product release.
+- `release:none` for documentation, tests, CI, and refactors that preserve behavior.
+- `release:patch` for compatible bug fixes, security fixes, and runtime corrections.
+- `release:minor` for new user or provider capabilities.
+- `release:major` for an approved breaking public contract change. Follow the migration and release-note requirements for that change.
+
+[Semantic Versioning](https://semver.org/) applies to the package version. Before `1.0.0`, `release:major` also produces a minor bump. The decision to start stable support at `1.0.0` is explicit.
 
 Maintainers use the [release guide](RELEASING.md) to prepare a version, verify the release archive, and publish it.
