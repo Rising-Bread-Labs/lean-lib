@@ -89,7 +89,17 @@ ob_start();
 $company->renderTabHeader();
 $company->renderTabContent();
 $html = ob_get_clean();
-expectSame(true, str_contains($html, 'data-leantimelib-company-tab="integrations"'), 'Company Settings integrations tab intact');
+preg_match_all('/data-leantimelib-company-tab="([^"]+)"/', $html, $headers);
+preg_match_all('/data-leantimelib-company-panel="([^"]+)"/', $html, $panels);
+expectSame(['integrations'], $headers[1], 'LeanLib contributes only the Integrations tab header');
+expectSame(['integrations'], $panels[1], 'LeanLib contributes only the Integrations tab panel');
+expectSame(1, preg_match('/data-leantimelib-company-layout="([^"]+)"/', $html, $payload), 'Layout metadata is present');
+expectSame(
+    ['tabs' => $layout['tabs'], 'widgets' => $layout['regions']],
+    json_decode(html_entity_decode($payload[1], ENT_QUOTES, 'UTF-8'), true, flags: JSON_THROW_ON_ERROR),
+    'Layout metadata still includes native and contributed widgets'
+);
+expectSame(1, substr_count($html, 'data-company-live-widget="company.integrations"'), 'The embedded integrations widget is emitted once');
 expectSame(true, str_contains($html, 'Widget before failure'), 'Earlier widget renders in Company Settings');
 expectSame(true, str_contains($html, 'Widget after failure'), 'Later widget renders in Company Settings');
 expectSame(false, str_contains($html, 'data-company-live-widget="test.broken-renderer"'), 'Throwing widget renderer is skipped');

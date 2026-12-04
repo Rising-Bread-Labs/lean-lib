@@ -5,7 +5,7 @@ namespace Leantime\Plugins\LeanLib\Services;
 use Illuminate\Support\Facades\Log;
 use Leantime\Domain\Plugins\Permissions\PluginsPermissions;
 
-/** Declarative editor model for the Leantime 3.10.0 company settings tabs. */
+/** Layout editor for Leantime's native Company Settings and LeanLib's Integrations tab. */
 class CompanySettingsEditor
 {
     public const LAYOUT_SETTING = 'leantimelib.gui.companySettings';
@@ -102,29 +102,26 @@ class CompanySettingsEditor
     public function renderTabHeader(array $params = []): void
     {
         $layout = $this->layout();
-        $html = '';
-        foreach ($layout['tabs'] as $id) {
-            if ($id === 'details' || $id === 'apiKeys' || $id === 'integrations') continue;
-            $tab = $this->tabDefinition($id);
-            if (!$tab) continue;
-            $html .= '<li data-leantimelib-company-tab="'.$this->e($id).'"><a href="#'.$this->e($id).'"><span class="'.$this->e($tab['icon']).'"></span> '.$this->e($tab['label']).'</a></li>';
-        }
-        $html .= '<li data-leantimelib-company-tab="integrations"><a href="#integrations"><span class="fa fa-plug"></span> Integrations</a></li>';
         $payload = json_encode(['tabs' => $layout['tabs'], 'widgets' => $layout['regions']], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
-        $html .= '<li hidden data-leantimelib-company-layout="'.htmlspecialchars($payload, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></li>';
-        echo $html;
+
+        echo '<li data-leantimelib-company-tab="integrations"><a href="#integrations"><span class="fa fa-plug"></span> Integrations</a></li>';
+        echo '<li hidden data-leantimelib-company-layout="'.$this->e($payload).'"></li>';
     }
 
     public function renderTabContent(array $params = []): void
     {
         $layout = $this->layout();
         $integrationsDirectlyPlaced = PluginManagerLocation::hasEmbeddedManager($layout);
-        $allWidgets = [];
-        foreach ($layout['regions'] as $tabId => $tabRegions) {
-            foreach ($tabRegions as $ids) foreach ($ids as $id) if (!isset($allWidgets[$id])) $allWidgets[$id] = $tabId;
+        $placedWidgets = [];
+        foreach ($layout['regions'] as $tabRegions) {
+            foreach ($tabRegions as $ids) {
+                foreach ($ids as $id) {
+                    $placedWidgets[$id] = true;
+                }
+            }
         }
         $stashHtml = '';
-        foreach ($allWidgets as $widgetId => $tabId) {
+        foreach (array_keys($placedWidgets) as $widgetId) {
             if ($widgetId === 'company.integrations') {
                 if (!$integrationsDirectlyPlaced) $stashHtml .= $this->renderIntegrationsWidget(true);
                 continue;
@@ -132,17 +129,11 @@ class CompanySettingsEditor
             $stashHtml .= $this->renderLiveWidgets([$widgetId]);
         }
         echo '<div hidden data-company-widget-stash>'.$stashHtml.'</div>';
-        foreach ($layout['tabs'] as $id) {
-            $isIntegrations = $id === 'integrations';
-            if ($id === 'details' || $id === 'apiKeys') continue;
-            $content = '';
-            if ($isIntegrations) {
-                $content = $integrationsDirectlyPlaced
-                    ? '<div data-leantimelib-company-region="content">'.$this->renderIntegrationsWidget().'</div>'
-                    : $this->renderStandaloneManagerLink();
-            }
-            echo '<div id="'.$this->e($id).'" data-leantimelib-company-panel="'.$this->e($id).'"'.($isIntegrations ? ' data-leantimelib-integrations-panel' : '').'>'.$content.'</div>';
-        }
+
+        $content = $integrationsDirectlyPlaced
+            ? '<div data-leantimelib-company-region="content">'.$this->renderIntegrationsWidget().'</div>'
+            : $this->renderStandaloneManagerLink();
+        echo '<div id="integrations" data-leantimelib-company-panel="integrations" data-leantimelib-integrations-panel>'.$content.'</div>';
     }
 
     private function renderLiveWidgets(array $ids): string
