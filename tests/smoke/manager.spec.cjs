@@ -35,7 +35,7 @@ function query(sql) {
     );
 }
 
-function enabledPluginVersion(folder, origin) {
+function enabledPluginVersion(folder, origin, { primeInventory = false } = {}) {
     // Read through the host inventory service in a fresh process, in the browser's instance.
     return compose('exec', '-T', '--env', 'LEAN_APP_URL=' + origin, 'web', 'php', '-r', String.raw`
         define('LEAN_CLI', true);
@@ -43,6 +43,9 @@ function enabledPluginVersion(folder, origin) {
         $app = require 'bootstrap/app.php';
         $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap();
         $plugins = $app->make(\Leantime\Domain\Plugins\Services\Plugins::class);
+        if ($argv[2] === 'prime') {
+            $plugins->clearCache();
+        }
         foreach ($plugins->getEnabledPlugins() as $plugin) {
             if ($plugin->foldername === $argv[1]) {
                 echo $plugin->version;
@@ -50,7 +53,7 @@ function enabledPluginVersion(folder, origin) {
             }
         }
         throw new \RuntimeException('Plugin missing from the enabled inventory: '.$argv[1]);
-    `, '--', folder);
+    `, '--', folder, primeInventory ? 'prime' : 'read');
 }
 
 async function login(page, email = admin) {
@@ -189,9 +192,11 @@ test('authenticated plugin management and settings', async ({ page, browser, bas
 
         const lifecycle = 'SELECT id, enabled, installdate, license, format FROM zp_plugins' + fixture;
         const lifecycleBefore = query(lifecycle);
-        expect(lifecycleBefore).not.toBe('');
+        const [, enabled] = lifecycleBefore.split('\t');
+        expect(enabled).toBe('1');
         expect(query('SELECT version FROM zp_plugins' + fixture)).toBe('0.0.1');
-        expect(enabledPluginVersion('SmokeAbsent', local)).toBe('0.0.1');
+        // Prime inventory from the committed row, then change only the stored version.
+        expect(enabledPluginVersion('SmokeAbsent', local, { primeInventory: true })).toBe('0.0.1');
 
         // Verify this host is actually serving cached inventory before testing eviction.
         query("UPDATE zp_plugins SET version = '0.0.2'" + fixture);
