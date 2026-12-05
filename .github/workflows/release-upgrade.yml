@@ -23,6 +23,7 @@ on:
       - tests/smoke/install-ci-browser.sh
       - tests/smoke/package-lock.json
       - tests/smoke/prepare-ci.sh
+      - tests/smoke/project-layout.cjs
       - tests/smoke/run.sh
       - tests/smoke/upgrade/**
 

@@ -2,6 +2,7 @@ const { execFileSync } = require('node:child_process');
 const { readFileSync, renameSync } = require('node:fs');
 const { join } = require('node:path');
 const { test, expect } = require('@playwright/test');
+const { prepareUpgradeTodoLayout, verifyUpgradeTodoLayout } = require('../project-layout.cjs');
 
 const installer = 'upgrade-installer@example.test';
 const owner = 'upgrade-owner@example.test';
@@ -79,6 +80,7 @@ test(coreUpgrade ? 'preserves enabled LeanLib and saved settings across a Leanti
 
     const historical = manifest(installed);
     const candidate = coreUpgrade ? historical : manifest('candidate');
+    const coverTodoLayoutUpgrade = coreUpgrade || Boolean(process.env.LEANLIB_SMOKE_UPGRADE_ARCHIVE);
     expect(historical.version).toBe(baselineVersion);
     expect(historical.name).toBe(packageName);
     expect(candidate.name).toBe(packageName);
@@ -134,6 +136,13 @@ test(coreUpgrade ? 'preserves enabled LeanLib and saved settings across a Leanti
         await surfaces.selectOption('company-settings');
         await expect(parkedLogo).toBeVisible();
     });
+
+    let todoLayout;
+    if (coverTodoLayoutUpgrade) {
+        await test.step('save an instance To-do layout and a distinct project override', async () => {
+            todoLayout = await prepareUpgradeTodoLayout(page, query);
+        });
+    }
 
     const before = registration();
     await test.step(coreUpgrade ? 'replace the web image and migrate the existing database'
@@ -196,4 +205,10 @@ test(coreUpgrade ? 'preserves enabled LeanLib and saved settings across a Leanti
         expect(metadata()).toEqual([candidate.version, candidate.homepage]);
         expect(retainedSetting()).toBe('1');
     });
+
+    if (coverTodoLayoutUpgrade) {
+        await test.step('retain To-do layouts and reset the project to instance inheritance', async () => {
+            await verifyUpgradeTodoLayout(page, todoLayout.project, todoLayout.projectSavePath);
+        });
+    }
 });
