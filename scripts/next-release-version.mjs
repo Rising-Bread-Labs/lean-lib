@@ -24,17 +24,20 @@ function releaseBaseline(repository) {
     }
 
     const releaseCommit = command('git', 'rev-parse', '--verify', `refs/tags/${release.tagName}^{commit}`);
-    const history = command('git', 'rev-list', '--first-parent', 'HEAD').split('\n');
-    const releaseIndex = history.indexOf(releaseCommit);
-    if (releaseIndex === -1) {
-        throw new Error(`Published release ${release.tagName} is outside the first-parent history of this checkout.`);
+    try {
+        command('git', 'merge-base', '--is-ancestor', releaseCommit, 'HEAD');
+    } catch (error) {
+        if (error.status !== 1) throw error;
+        throw new Error(`Published release ${release.tagName} is outside the history of this checkout.`);
     }
     const composer = JSON.parse(command('git', 'show', 'HEAD:composer.json'));
     if (composer.version !== release.tagName.slice(1)) {
         throw new Error(`Composer specifies ${composer.version} and the published release is ${release.tagName}. Resolve the pending or mismatched version before automatic preparation.`);
     }
 
-    return { version: version.slice(1).map(BigInt), commits: history.slice(0, releaseIndex) };
+    // Walk default-branch merges and exclude every commit already in the published source.
+    const commits = command('git', 'rev-list', '--first-parent', `${releaseCommit}..HEAD`).split('\n').filter(Boolean);
+    return { version: version.slice(1).map(BigInt), commits };
 }
 
 function mergedPullRequest(repository, commit, releaseCommits) {
