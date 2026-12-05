@@ -49,6 +49,47 @@ async function saveViaUi(page, pathname, control) {
     expect(response.status()).toBe(200);
 }
 
+async function prepareUpgradeTodoLayout(page, query) {
+    const [project] = seedProjects(query);
+    const instance = page.locator(workspace);
+    await page.goto('/LeanLib/settings');
+    await expect(todoTab(instance, 'tabs', 'files')).toBeVisible();
+    await saveViaUi(page, '/LeanLib/settings', todoTab(instance, 'tabs', 'files').locator('[data-widget-park]'));
+    await page.reload();
+    await expect(todoTab(instance, 'parked', 'files')).toBeVisible();
+
+    const layout = await openProjectLayout(page, project);
+    await expect(layout.locator(toggle)).not.toBeChecked();
+    await expect(todoTab(layout, 'parked', 'files')).toBeVisible();
+    const projectSavePath = new URL(await layout.getAttribute('data-endpoint')).pathname;
+    await layout.locator(toggle).press('Space');
+    await todoTab(layout, 'parked', 'files').locator('[data-widget-add]').press('Enter');
+    await expect(todoTab(layout, 'tabs', 'files')).toBeVisible();
+    await saveViaUi(page, projectSavePath, layout.locator('[data-project-layout-save]'));
+    await openProjectLayout(page, project);
+    await expect(layout.locator(toggle)).toBeChecked();
+    await expect(todoTab(layout, 'tabs', 'files')).toBeVisible();
+    return { project, projectSavePath };
+}
+
+async function verifyUpgradeTodoLayout(page, project, projectSavePath) {
+    const instance = page.locator(workspace);
+    await page.goto('/LeanLib/settings');
+    await expect(todoTab(instance, 'parked', 'files')).toBeVisible();
+
+    const layout = await openProjectLayout(page, project);
+    await expect(layout.locator(toggle)).toBeChecked();
+    await expect(todoTab(layout, 'tabs', 'files')).toBeVisible();
+    await Promise.all([
+        page.waitForEvent('framenavigated', {
+            predicate: (frame) => frame === page.mainFrame() && new URL(frame.url()).pathname === project,
+        }),
+        saveViaUi(page, projectSavePath, layout.locator('[data-project-layout-reset]')),
+    ]);
+    await expect(layout.locator(toggle)).not.toBeChecked();
+    await expect(todoTab(layout, 'parked', 'files')).toBeVisible();
+}
+
 async function verifyProjectLayout(page, query) {
     const [projectA, projectB] = seedProjects(query);
     await page.goto('/LeanLib/settings');
@@ -133,4 +174,4 @@ async function verifyProjectLayout(page, query) {
     await expect(first.locator(active)).toBeVisible();
 }
 
-module.exports = { verifyProjectLayout };
+module.exports = { prepareUpgradeTodoLayout, verifyProjectLayout, verifyUpgradeTodoLayout };

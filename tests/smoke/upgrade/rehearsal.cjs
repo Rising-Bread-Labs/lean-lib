@@ -2,6 +2,7 @@ const { execFileSync } = require('node:child_process');
 const { readFileSync, renameSync } = require('node:fs');
 const { join } = require('node:path');
 const { test, expect } = require('@playwright/test');
+const { prepareUpgradeTodoLayout, verifyUpgradeTodoLayout } = require('../project-layout.cjs');
 
 const installer = 'upgrade-installer@example.test';
 const owner = 'upgrade-owner@example.test';
@@ -135,6 +136,11 @@ test(coreUpgrade ? 'preserves enabled LeanLib and saved settings across a Leanti
         await expect(parkedLogo).toBeVisible();
     });
 
+    let todoLayout;
+    await test.step('save an instance To-do layout and a distinct project override', async () => {
+        todoLayout = await prepareUpgradeTodoLayout(page, query);
+    });
+
     const before = registration();
     await test.step(coreUpgrade ? 'replace the web image and migrate the existing database'
         : 'replace the stopped web service’s package without reinstalling it', async () => {
@@ -195,5 +201,9 @@ test(coreUpgrade ? 'preserves enabled LeanLib and saved settings across a Leanti
         expect(registration()).toBe(before);
         expect(metadata()).toEqual([candidate.version, candidate.homepage]);
         expect(retainedSetting()).toBe('1');
+    });
+
+    await test.step('retain To-do layouts and reset the project to instance inheritance', async () => {
+        await verifyUpgradeTodoLayout(page, todoLayout.project, todoLayout.projectSavePath);
     });
 });
