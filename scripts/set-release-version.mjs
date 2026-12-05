@@ -1,7 +1,8 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const composerFile = new URL('../composer.json', import.meta.url);
-const manifestFile = new URL('../dist/mix-manifest.json', import.meta.url);
+const checkout = fileURLToPath(new URL('../', import.meta.url));
 const stableSemVer = /^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}$/;
 
 function validateVersion(version, source) {
@@ -39,7 +40,16 @@ function setAssetVersion(target, version, alias, checkOnly) {
     return target.slice(0, queryStart + 1) + entries.join('&') + target.slice(queryEnd);
 }
 
-function syncReleaseVersion(requested, checkOnly) {
+function syncReleaseVersion(requested, { checkOnly = false, stage } = {}) {
+    const directory = stage ?? checkout;
+    const composerFile = join(directory, 'composer.json');
+    const manifestDirectory = join(directory, 'dist');
+    const manifestFile = join(manifestDirectory, 'mix-manifest.json');
+    if (stage !== undefined && (!lstatSync(composerFile).isFile() ||
+        !lstatSync(manifestDirectory).isDirectory() || !lstatSync(manifestFile).isFile())) {
+        throw new Error('A staged release needs regular Composer and Mix manifest files.');
+    }
+
     const composerSource = readFileSync(composerFile, 'utf8');
     const composer = JSON.parse(composerSource);
     const currentVersion = validateVersion(composer.version, 'composer.json');
@@ -47,7 +57,7 @@ function syncReleaseVersion(requested, checkOnly) {
     if (checkOnly && version !== currentVersion) {
         throw new Error(`composer.json uses ${currentVersion}, expected ${version}.`);
     }
-    if (!checkOnly && !increasesVersion(version, currentVersion)) {
+    if (!checkOnly && !(stage !== undefined && version === currentVersion) && !increasesVersion(version, currentVersion)) {
         throw new Error(`The release version must be greater than ${currentVersion}.`);
     }
 
@@ -66,11 +76,15 @@ function syncReleaseVersion(requested, checkOnly) {
 
 try {
     const args = process.argv.slice(2);
-    const checkOnly = args[0] === '--check';
-    if ((checkOnly && args.length > 2) || (!checkOnly && args.length !== 1)) {
-        throw new Error('Usage: node scripts/set-release-version.mjs <X.Y.Z> | --check [X.Y.Z]');
+    if (args[0] === '--stage' && args.length === 3 && args[2] !== '') {
+        console.log(syncReleaseVersion(args[1], { stage: args[2] }));
+    } else if (args[0] === '--check' && args.length <= 2) {
+        console.log(syncReleaseVersion(args[1], { checkOnly: true }));
+    } else if (args.length === 1 && args[0] !== '--stage') {
+        console.log(syncReleaseVersion(args[0]));
+    } else {
+        throw new Error('Usage: node scripts/set-release-version.mjs <X.Y.Z> | --check [X.Y.Z] | --stage X.Y.Z DIRECTORY');
     }
-    console.log(syncReleaseVersion(args[checkOnly ? 1 : 0], checkOnly));
 } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

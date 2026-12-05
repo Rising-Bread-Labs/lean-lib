@@ -23,7 +23,7 @@ Commit source, fixtures, tests, and relevant documentation. Keep credentials, da
 
 ## Releases
 
-Give each PR one release impact label. If you cannot apply labels, state the impact in the PR description so a maintainer can label it before merging.
+Give each PR one release impact label based on the change a user or provider will see. If the PR changes enough to affect that impact, update the label before putting it back in the queue. If you cannot apply labels, state the impact in the PR description so a maintainer can label it before merging.
 
 - `release:none` for documentation, tests, CI, and refactors that preserve behavior.
 - `release:patch` for compatible bug fixes, security fixes, and runtime corrections.
@@ -32,4 +32,4 @@ Give each PR one release impact label. If you cannot apply labels, state the imp
 
 [Semantic Versioning](https://semver.org/) applies to the package version. Before `1.0.0`, `release:major` also produces a minor bump. The decision to start stable support at `1.0.0` is explicit.
 
-Maintainers use the [release guide](RELEASING.md) to prepare a version, verify the release archive, and publish it.
+The merge queue checks the labels on the PRs it combines. Review the label with the code. It describes the kind of change, so it still applies after a routine branch update. Merging a release-worthy PR approves publication once the [release checks](RELEASING.md) pass.
