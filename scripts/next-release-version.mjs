@@ -72,8 +72,10 @@ function releaseImpact(pullRequest) {
 function checkImpact() {
     const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
     if (process.env.GITHUB_EVENT_NAME === 'pull_request') {
-        const pull = event.pull_request;
-        releaseImpact({ number: pull.number, labels: pull.labels.map((label) => label.name) });
+        const { number } = event.pull_request;
+        const assigned = JSON.parse(command('gh', 'api', `repos/${event.repository.full_name}/pulls/${number}`,
+            '--jq', '[.labels[].name]'));
+        releaseImpact({ number, labels: assigned });
         return;
     }
     if (process.env.GITHUB_EVENT_NAME !== 'merge_group') {

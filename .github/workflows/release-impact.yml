@@ -6,10 +6,7 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: release-impact-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  pull-requests: read
 
 jobs:
   impact:
@@ -19,4 +16,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: node scripts/next-release-version.mjs --check-impact
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/next-release-version.mjs --check-impact

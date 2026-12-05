@@ -40,10 +40,10 @@ function resolve(release, pullRequests) {
     return invoke([], { release, pullRequests });
 }
 
-function checkEvent(name, event, pullRequests = {}) {
+function checkEvent(name, event, pullRequests = {}, liveLabels = []) {
     const eventPath = join(root, 'event.json');
     writeFileSync(eventPath, JSON.stringify(event));
-    return invoke(['--check-impact'], { pullRequests }, { GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: eventPath });
+    return invoke(['--check-impact'], { pullRequests, liveLabels }, { GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: eventPath });
 }
 
 function expectCheck(result, error) {
@@ -93,8 +93,12 @@ if (args[0] === 'repo') {
     console.log(JSON.stringify(fixture.release));
 } else {
     const endpoint = args.find((argument) => argument.startsWith('repos/'));
-    const [, commit] = new RegExp('/commits/([0-9a-f]{40})/pulls').exec(endpoint || '');
-    for (const pr of fixture.pullRequests[commit] || []) console.log(JSON.stringify(pr));
+    if (endpoint === ${JSON.stringify(`repos/${repository}/pulls/17`)}) {
+        console.log(JSON.stringify(fixture.liveLabels));
+    } else {
+        const [, commit] = new RegExp('/commits/([0-9a-f]{40})/pulls').exec(endpoint || '');
+        for (const pr of fixture.pullRequests[commit] || []) console.log(JSON.stringify(pr));
+    }
 }
 `, { mode: 0o755 });
     git('init', '-q', '-b', 'trunk');
@@ -175,9 +179,14 @@ if (args[0] === 'repo') {
         [versionMerge]: [pr(16, versionMerge, 'release:none')],
     });
 
-    const pullEvent = (names) => ({ pull_request: { number: 17, labels: names.map((name) => ({ name })) } });
-    expectCheck(checkEvent('pull_request', pullEvent(['release:none', 'documentation'])));
-    expectCheck(checkEvent('pull_request', pullEvent([])), /PR #17 needs exactly one/);
+    const pullEvent = (names) => ({
+        repository: { full_name: repository },
+        pull_request: { number: 17, labels: names.map((name) => ({ name })) },
+    });
+    expectCheck(checkEvent('pull_request', pullEvent([]), {}, ['release:none', 'documentation']));
+    expectCheck(checkEvent('pull_request', pullEvent(['release:none'])), /PR #17 needs exactly one/);
+    expectCheck(checkEvent('pull_request', pullEvent(['release:patch']), {}, ['release:patch', 'release:minor']),
+        /PR #17 needs exactly one/);
 
     const first = queueMerge(18);
     const second = queueMerge(19);
