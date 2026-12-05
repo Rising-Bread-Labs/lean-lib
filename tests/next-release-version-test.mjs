@@ -22,18 +22,45 @@ function published(version) {
 }
 
 function pr(number, commitSha, ...labels) {
-    return { number, merge_commit_sha: commitSha, baseRef: 'trunk', baseRepo: repository, labels };
+    return { number, merged: true, merge_commit_sha: commitSha, baseRef: 'trunk', baseRepo: repository, labels };
 }
 
-function resolve(release, pullRequests) {
-    const result = spawnSync(process.execPath, [join(root, 'scripts/next-release-version.mjs')], {
+function invoke(args, fixture, environment = {}) {
+    const result = spawnSync(process.execPath, [join(root, 'scripts/next-release-version.mjs'), ...args], {
         cwd: root,
         encoding: 'utf8',
         env: { ...process.env, PATH: join(root, 'bin') + delimiter + process.env.PATH,
-            RELEASE_FIXTURE: JSON.stringify({ release, pullRequests }) },
+            RELEASE_FIXTURE: JSON.stringify(fixture), ...environment },
     });
     assert.ifError(result.error);
     return result;
+}
+
+function resolve(release, pullRequests) {
+    return invoke([], { release, pullRequests });
+}
+
+function checkEvent(name, event, pullRequests = {}, liveLabels = []) {
+    const eventPath = join(root, 'event.json');
+    writeFileSync(eventPath, JSON.stringify(event));
+    return invoke(['--check-impact'], { pullRequests, liveLabels }, { GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: eventPath });
+}
+
+function expectCheck(result, error) {
+    if (error) {
+        assert.equal(result.status, 1, result.stderr);
+        assert.match(result.stderr, error);
+    } else {
+        assert.equal(result.status, 0, result.stderr);
+    }
+}
+
+function queueMerge(number) {
+    git('switch', '-qc', `pr-${number}`);
+    const head = commit(`Changes in PR ${number}`);
+    git('switch', '-q', 'trunk');
+    git('merge', '--no-ff', '-qm', `Queued PR ${number}`, head);
+    return { head, merge: git('rev-parse', 'HEAD') };
 }
 
 function expectVersion(expected, release, pullRequests) {
@@ -66,8 +93,12 @@ if (args[0] === 'repo') {
     console.log(JSON.stringify(fixture.release));
 } else {
     const endpoint = args.find((argument) => argument.startsWith('repos/'));
-    const [, commit] = new RegExp('/commits/([0-9a-f]{40})/pulls').exec(endpoint || '');
-    for (const pr of fixture.pullRequests[commit] || []) console.log(JSON.stringify(pr));
+    if (endpoint === ${JSON.stringify(`repos/${repository}/pulls/17`)}) {
+        console.log(JSON.stringify(fixture.liveLabels));
+    } else {
+        const [, commit] = new RegExp('/commits/([0-9a-f]{40})/pulls').exec(endpoint || '');
+        for (const pr of fixture.pullRequests[commit] || []) console.log(JSON.stringify(pr));
+    }
 }
 `, { mode: 0o755 });
     git('init', '-q', '-b', 'trunk');
@@ -82,7 +113,7 @@ if (args[0] === 'repo') {
 
     const release = published('0.28.0');
     expectVersion('', release, {});
-    expectFailure(/first release/, null, {});
+    expectFailure(/published release/, null, {});
     expectFailure(/stable vX.Y.Z/, published('0.28.1-rc.1'), {});
     const docs = commit('Improve the docs');
     const runtime = commit('Improve runtime behavior');
@@ -95,6 +126,12 @@ if (args[0] === 'repo') {
         [docs]: [pr(10, docs, 'release:none')],
         [runtime]: [pr(11, runtime, 'release:patch', 'bug')],
     });
+    const plan = invoke(['--plan'], { release, pullRequests: {
+        [docs]: [pr(10, docs, 'release:none')],
+        [runtime]: [pr(11, runtime, 'release:patch')],
+    } });
+    assert.equal(plan.status, 0, plan.stderr);
+    assert.deepEqual(JSON.parse(plan.stdout), { version: '0.28.1', baselineTag: 'v0.28.0' });
     expectVersion('0.29.0', release, {
         [docs]: [pr(10, docs, 'release:patch')],
         [runtime]: [pr(11, runtime, 'release:minor')],
@@ -122,38 +159,51 @@ if (args[0] === 'repo') {
     commit('Off-branch revision');
     git('tag', 'v0.29.0');
     git('switch', '-q', 'trunk');
-    expectFailure(/outside the (?:first-parent )?history/, published('0.29.0'), {});
+    expectFailure(/outside the history/, published('0.29.0'), {});
     writeFileSync(composer, '{"version":"1.0.0"}\n');
-    commit('Prepare a version');
-    expectFailure(/pending or mismatched version/, release, {});
+    const versionStamp = commit('Change the tracked package version');
+    expectVersion('', published('0.28.1'), { [versionStamp]: [pr(14, versionStamp, 'release:none')] });
     git('tag', 'v1.0.0');
     const replacement = commit('Break an approved API');
     expectVersion('2.0.0', published('1.0.0'), { [replacement]: [pr(13, replacement, 'release:major')] });
 
-    git('switch', '-qc', 'release-branch');
-    writeFileSync(composer, '{"version":"1.1.0"}\n');
-    commit('Prepare an approved source for publishing');
-    git('tag', '-am', 'Published side-parent release', 'v1.1.0');
+    git('switch', '-qc', 'approved-release-source');
+    const releasedSource = commit('Approve this exact commit for release');
+    git('tag', '-am', 'Published side-parent release', 'v2.0.0');
     git('switch', '-q', 'trunk');
-    const intervening = commit('Merge an unrelated PR while preparing the release');
-    git('merge', '--no-ff', '-qm', 'Merge the version PR', 'release-branch');
-    const releaseMerge = git('rev-parse', 'HEAD');
-    const sideParentRelease = published('1.1.0');
-    const remaining = {
-        [intervening]: [pr(14, intervening, 'release:none')],
-        [releaseMerge]: [pr(15, releaseMerge, 'release:none')],
+    const nextFix = commit('Fix the next release');
+    git('merge', '--no-ff', '-qm', 'Merge release bookkeeping', releasedSource);
+    const versionMerge = git('rev-parse', 'HEAD');
+    expectVersion('2.0.1', published('2.0.0'), {
+        [nextFix]: [pr(15, nextFix, 'release:patch')],
+        [versionMerge]: [pr(16, versionMerge, 'release:none')],
+    });
+
+    const pullEvent = (names) => ({
+        repository: { full_name: repository },
+        pull_request: { number: 17, labels: names.map((name) => ({ name })) },
+    });
+    expectCheck(checkEvent('pull_request', pullEvent([]), {}, ['release:none', 'documentation']));
+    expectCheck(checkEvent('pull_request', pullEvent(['release:none'])), /PR #17 needs exactly one/);
+    expectCheck(checkEvent('pull_request', pullEvent(['release:patch']), {}, ['release:patch', 'release:minor']),
+        /PR #17 needs exactly one/);
+
+    const first = queueMerge(18);
+    const second = queueMerge(19);
+    const event = {
+        repository: { full_name: repository, default_branch: 'trunk' },
+        merge_group: { base_ref: 'refs/heads/trunk', base_sha: versionMerge, head_sha: second.merge },
     };
-    // The published source already contains the breaking change and excludes the intervening PR.
-    expectVersion('', sideParentRelease, remaining);
-    expectVersion('1.1.1', sideParentRelease, {
-        ...remaining,
-        [intervening]: [pr(14, intervening, 'release:patch')],
-    });
-    const laterPatch = commit('Merge another fix after the version PR');
-    expectVersion('1.1.1', sideParentRelease, {
-        ...remaining,
-        [laterPatch]: [pr(16, laterPatch, 'release:patch')],
-    });
+    const firstPull = { ...pr(18, null, 'release:patch'), merged: false, state: 'open', headSha: first.head };
+    const secondPull = { ...pr(19, second.merge, 'release:none'), state: 'closed', headSha: second.head };
+    const queued = { [first.head]: [firstPull], [second.head]: [secondPull] };
+    expectCheck(checkEvent('merge_group', event, queued));
+    expectCheck(checkEvent('merge_group', event, { ...queued, [first.head]: [{ ...firstPull, labels: [] }] }),
+        /PR #18 needs exactly one/);
+    expectCheck(checkEvent('merge_group', event, { ...queued, [second.head]: [{ ...secondPull, headSha: first.head }] }),
+        /no unique pull request/);
+    expectCheck(checkEvent('merge_group', { ...event, merge_group: { ...event.merge_group, head_sha: first.merge } }, queued),
+        /checked-out commit does not match/);
 } finally {
     rmSync(root, { recursive: true, force: true });
 }

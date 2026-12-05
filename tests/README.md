@@ -21,7 +21,7 @@ The runner uses the Leantime and MariaDB images pinned in [`smoke/compose.yaml`]
 
 Run [`tests/smoke/upgrade/run.sh`](smoke/upgrade/run.sh) from the repository root with the same dependencies and a full Git checkout. The rehearsal saves settings and a Company Settings layout before replacing the package on the same disposable installation. It checks that the data and Leantime registration survive and that the new package renders and refreshes its metadata.
 
-The [Release candidate workflow](../.github/workflows/release-upgrade.yml) runs a fresh install and a folder upgrade. Manual runs default to the newest published stable version earlier than the candidate when the selected source supports it. Set `upgrade_from` to a specific published version to rehearse from that archive. Pull requests and runs with no earlier release use the historical checkout pinned in the upgrade runner. The runner verifies a published archive against its release checksum before starting the disposable host.
+The [LeanLib release workflow](../.github/workflows/release-upgrade.yml) runs a fresh install and a folder upgrade. Automatic releases and manual rehearsals default to the newest published stable version earlier than the candidate. Set `upgrade_from` to a specific published version to rehearse from that archive. Pull requests and runs with no earlier release use the historical checkout pinned in the upgrade runner. The runner verifies a published archive against its release checksum before starting the disposable host.
 
 To use a published archive locally, download it and its `SHA256SUMS` into the same directory. Set `LEANLIB_SMOKE_UPGRADE_VERSION` to the archive version and `LEANLIB_SMOKE_UPGRADE_ARCHIVE` to its path before running the upgrade script.
 
