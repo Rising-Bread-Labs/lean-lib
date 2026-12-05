@@ -33,15 +33,13 @@ function seedProjects(query) {
     return ids.map((id) => '/projects/showProject/' + id);
 }
 
-async function openProjectLayout(page, project, allowLegacyCompanySurface = false) {
+async function openProjectLayout(page, project) {
     const target = new URL(project + '#integrations', page.url()).href;
     const response = page.url() === target ? await page.reload() : await page.goto(target);
     if (response) expect(response.status()).toBe(200);
     const layout = page.locator('[data-project-layout]');
     await expect(layout).toBeVisible();
-    if (!allowLegacyCompanySurface) {
-        await expect(page.locator('[data-gui-surface="company-settings"]')).toHaveCount(0);
-    }
+    await expect(page.locator('[data-gui-surface="company-settings"]')).toHaveCount(0);
     return layout;
 }
 
@@ -55,7 +53,7 @@ async function saveViaUi(page, pathname, control) {
     expect(response.status()).toBe(200);
 }
 
-async function prepareUpgradeTodoLayout(page, query, allowLegacyCompanySurface = false) {
+async function prepareUpgradeTodoLayout(page, query) {
     const [project] = seedProjects(query);
     const instance = page.locator(workspace);
     await page.goto('/LeanLib/settings');
@@ -64,7 +62,7 @@ async function prepareUpgradeTodoLayout(page, query, allowLegacyCompanySurface =
     await page.reload();
     await expect(todoField(instance, 'parked', 'status')).toBeVisible();
 
-    const layout = await openProjectLayout(page, project, allowLegacyCompanySurface);
+    const layout = await openProjectLayout(page, project);
     await expect(layout.locator(toggle)).not.toBeChecked();
     await expect(todoField(layout, 'parked', 'status')).toHaveCount(1);
     const projectSavePath = new URL(await layout.getAttribute('data-endpoint')).pathname;
@@ -72,7 +70,7 @@ async function prepareUpgradeTodoLayout(page, query, allowLegacyCompanySurface =
     await todoField(layout, 'parked', 'status').locator('[data-widget-add]').press('Enter');
     await expect(todoField(layout, 'main', 'status')).toBeVisible();
     await saveViaUi(page, projectSavePath, layout.locator('[data-project-layout-save]'));
-    await openProjectLayout(page, project, allowLegacyCompanySurface);
+    await openProjectLayout(page, project);
     await expect(layout.locator(toggle)).toBeChecked();
     await expect(todoField(layout, 'main', 'status')).toBeVisible();
     return { project, projectSavePath };

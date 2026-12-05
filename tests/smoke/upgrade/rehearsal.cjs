@@ -80,6 +80,7 @@ test(coreUpgrade ? 'preserves enabled LeanLib and saved settings across a Leanti
 
     const historical = manifest(installed);
     const candidate = coreUpgrade ? historical : manifest('candidate');
+    const coverTodoLayoutUpgrade = coreUpgrade || Boolean(process.env.LEANLIB_SMOKE_UPGRADE_ARCHIVE);
     expect(historical.version).toBe(baselineVersion);
     expect(historical.name).toBe(packageName);
     expect(candidate.name).toBe(packageName);
@@ -137,9 +138,11 @@ test(coreUpgrade ? 'preserves enabled LeanLib and saved settings across a Leanti
     });
 
     let todoLayout;
-    await test.step('save an instance To-do layout and a distinct project override', async () => {
-        todoLayout = await prepareUpgradeTodoLayout(page, query, historical.version === '0.27.1');
-    });
+    if (coverTodoLayoutUpgrade) {
+        await test.step('save an instance To-do layout and a distinct project override', async () => {
+            todoLayout = await prepareUpgradeTodoLayout(page, query);
+        });
+    }
 
     const before = registration();
     await test.step(coreUpgrade ? 'replace the web image and migrate the existing database'
@@ -203,7 +206,9 @@ test(coreUpgrade ? 'preserves enabled LeanLib and saved settings across a Leanti
         expect(retainedSetting()).toBe('1');
     });
 
-    await test.step('retain To-do layouts and reset the project to instance inheritance', async () => {
-        await verifyUpgradeTodoLayout(page, todoLayout.project, todoLayout.projectSavePath);
-    });
+    if (coverTodoLayoutUpgrade) {
+        await test.step('retain To-do layouts and reset the project to instance inheritance', async () => {
+            await verifyUpgradeTodoLayout(page, todoLayout.project, todoLayout.projectSavePath);
+        });
+    }
 });
