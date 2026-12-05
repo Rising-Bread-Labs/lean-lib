@@ -138,7 +138,7 @@ test(coreUpgrade ? 'preserves enabled LeanLib and saved settings across a Leanti
 
     let todoLayout;
     await test.step('save an instance To-do layout and a distinct project override', async () => {
-        todoLayout = await prepareUpgradeTodoLayout(page, query, !coreUpgrade);
+        todoLayout = await prepareUpgradeTodoLayout(page, query, historical.version === '0.27.1');
     });
 
     const before = registration();
