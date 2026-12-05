@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/core-upgrade.yml
       - tests/smoke/compose.yaml
+      - tests/smoke/project-layout.cjs
       - tests/smoke/run.sh
       - tests/smoke/upgrade/core-baseline.compose.yaml
       - tests/smoke/upgrade/rehearsal.cjs
