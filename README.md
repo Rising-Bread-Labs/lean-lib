@@ -4,7 +4,7 @@ LeanLib adds a plugin manager, layout editors, and shared UI hooks to Leantime. 
 
 ## Install
 
-1. Copy the complete plugin, including `dist/`, to `app/Plugins/LeanLib/` in your Leantime installation.
+1. Download the versioned LeanLib archive from [GitHub Releases](https://github.com/Rising-Bread-Labs/lean-lib/releases/latest). Extract the complete `LeanLib/` folder to `app/Plugins/` in your Leantime installation.
 2. Install and enable **lean-lib** in Leantime's **My Apps**.
 3. Open **Company Settings → Integrations**. Select **lean-lib**, then choose **Open settings**.
 
