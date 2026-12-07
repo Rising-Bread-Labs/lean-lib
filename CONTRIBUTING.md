@@ -7,9 +7,8 @@ You do not need to implement a change to contribute. Identifying a problem, sugg
 Please act in good faith and treat others with respect. Constructive criticism, respectful disagreement, or simple discussion and review is completely fine.
 Maintainers may restrict participation in response to abusive or disruptive behavior.
 
-AI-assisted contributions are welcome. AI agents must read and follow [AGENTS.md](AGENTS.md) before proceeding with this guide or performing work on the project, or work will be denied outright
-
-AI-assisted contributions where you are trying to hide the fact you used AI are extremely unwelcome.
+AI-assisted contributions are welcome. AI agents must read and follow [AGENTS.md](AGENTS.md) before proceeding with this guide or performing work on the project, or work will be denied outright.
+*AI-assisted contributions where you are attempting to hide the fact you used AI are extremely unwelcome.*
 
 ## Security vulnerabilities
 
@@ -20,23 +19,26 @@ The security policy takes precedence over this contribution guide for all vulner
 
 ## Reporting a problem or proposing a change
 
-Search the [open issues](https://github.com/Rising-Bread-Labs/lean-lib/issues) first. If someone has already reported the same thing, add what you learned to that thread. If a closed issue needs another look, thanks for noticing! Comment there, tag a maintainer, and explain why you believe it needs to be re-opened.
+Search the [existing issues](https://github.com/Rising-Bread-Labs/lean-lib/issues?q=is%3Aissue) before opening a new one.
 
-For a new problem related to an old one, open a new issue and link the earlier discussion. For a new problem that hasn't been discussed before, with no previously relevant issues, open a new issue.
+- If an open issue already addresses your contribution, add any new or relevant information there.
+- If you believe a closed issue should be reopened, comment on it, tag a maintainer, and explain why.
+- If your contribution is distinct from an existing issue but related to it, open a new issue and link the earlier discussion.
+- Otherwise, open a new issue.
 
-When you [open a new issue](https://github.com/Rising-Bread-Labs/lean-lib/issues/new/choose), choose the category below that fits best. Choose the linked category to jump right to that report's form. FLAGGED FOR LATER -- Possibly make the table fully say what would be on the forms, but in more plain english, so they can truly assess what needs to be known without loading a new page.
+Choose the category that best describes your contribution. Each category links directly to its corresponding issue form.
 
-| Category | What to tell us |
-| --- | --- |
-| Bug | What you did, what you expected, and what happened. Include the LeanLib and Leantime versions if you know them. |
-| Improvement | What already works, where you ran into friction, and what would make it better. |
-| Feature | What you want to do that LeanLib cannot do today, and who else could use it. |
-| Documentation | Which passage or example you followed, where it lost you, and what you needed to know. |
-| Maintenance | Which test, dependency, tool, or workflow needs attention and why. |
-| Other | What you’d like to contribute and where the choices above fall short. |
+| Category | When to use it | What to tell us |
+| --- | --- | --- |
+| [Bug](https://github.com/Rising-Bread-Labs/lean-lib/issues/new?template=bug.yml) | Existing functionality behaves incorrectly. | What you did, what you expected, and what happened. Include relevant version and environment information if available. |
+| [Improvement](https://github.com/Rising-Bread-Labs/lean-lib/issues/new?template=improvement.yml) | Existing functionality could work better. | What could be improved, why, and how you think it could be better. |
+| [Feature](https://github.com/Rising-Bread-Labs/lean-lib/issues/new?template=feature.yml) | LeanLib does not currently provide a capability you would find useful. | What you want to accomplish, why, and what capability would enable it. |
+| [Documentation](https://github.com/Rising-Bread-Labs/lean-lib/issues/new?template=documentation.yml) | Documentation is missing, incorrect, outdated, or unclear. | What documentation needs attention and what information is missing or could be communicated better. |
+| [Maintenance](https://github.com/Rising-Bread-Labs/lean-lib/issues/new?template=maintenance.yml) | Project infrastructure or upkeep needs attention. | Which test, dependency, tool, workflow, or other resource needs attention and why. |
+| [Other](https://github.com/Rising-Bread-Labs/lean-lib/issues/new?template=other.yml) | None of the other categories adequately describes your contribution. | What you would like to contribute and, optionally, how our contribution categories could better accommodate it. |
 
-**If you came to report or propose something, you’re done after submitting the relevant forms.** Thank you for taking the time!
-*If you’d like to help implement it, continue below.*
+**If you came to report a problem or propose a change, submitting your issue is all you need to do.** Thank you for taking the time <3
+*If you would like to help implement a change, continue below.*
 
 ## Implementing a change
 
