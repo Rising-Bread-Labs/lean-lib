@@ -3,6 +3,7 @@
 The canonical repository is `Rising-Bread-Labs/lean-lib` on `master`. Leantime loads the plugin from `app/Plugins/LeanLib`. Its package name is `lean-lib`.
 
 - Follow [Contributing](CONTRIBUTING.md) for compatibility, asset changes, and regression coverage.
+- When you submit an issue or PR, apply the `AI-assisted` label. If you cannot apply labels, check **AI assistance was used** in the form or include `- [x] AI assistance was used` in the description. On a PR, also apply or request the appropriate release-impact label.
 - Use [Architecture](ARCHITECTURE.md) for lifecycle and form ownership, and [Plugin development](PLUGIN_DEVELOPMENT.md) for public provider contracts.
 - Run `php -d phar.readonly=0 tests/run.php` from the checkout. Use the disposable host in the [test guide](tests/README.md) for authenticated browser, lifecycle, and database tests.
 - Follow the [security policy](SECURITY.md) for private vulnerability reports.
