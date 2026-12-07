@@ -1,41 +1,57 @@
 # Contributing to LeanLib
 
-Submit changes to LeanLib through a GitHub pull request (PR). We welcome bug fixes, features for Leantime users and plugin authors, clearer documentation, and improvements to tests, dependencies, and release tooling. Follow the steps below from your first edit through review.
+This project happily welcomes contributions of all kinds, including bug reports, feature proposals, documentation improvements, and changes to the project itself. You do not need to implement a change to contribute. Identifying a problem, suggesting an improvement, or sharing useful information is a contribution in itself.
 
-To report a bug or suggest a feature without submitting a change, [open an issue](https://github.com/Rising-Bread-Labs/lean-lib/issues). For a suspected vulnerability, use the [private reporting channel](SECURITY.md).
+Please act in good faith and treat others with respect. Constructive criticism, disagreement, and peer review are welcome. AI-assisted contributions are welcome too.
 
-## 1. Choose a change and start a branch
+**Suspected security vulnerability?** Follow the [security policy](SECURITY.md) to report it privately and coordinate follow-up there.
 
-Start a branch from the latest `master`. If you lack push access, work in your fork. If your change depends on an unmerged PR, start from its branch and identify the prerequisite in your PR.
+## Report a problem or propose a change
 
-| If you are contributing… | Include in the same PR |
+Search the [open issues](https://github.com/Rising-Bread-Labs/lean-lib/issues) first. If someone has already reported the same thing, add what you learned to that thread. If a closed issue needs another look, comment there, tag a maintainer, and explain what changed. For a new problem related to an old one, open a new issue and link the earlier discussion.
+
+When you [open an issue](https://github.com/Rising-Bread-Labs/lean-lib/issues/new/choose), choose the description below that fits best. If you see a blank form, use that description in your opening sentence.
+
+| Kind of contribution | What to tell us |
 | --- | --- |
-| A bug fix | Steps that reproduce the problem, the expected result, and a regression test that fails before the fix and passes after it. |
-| A new or changed feature | Who needs it, how they will use it, a test of the new behavior, and updated instructions for the user or plugin author. |
-| A documentation correction | The instruction or example that was unclear or incorrect, its replacement, and how you verified it. |
-| A test, dependency, CI, or release change | What the current setup misses, the check that exercises your change, and any new steps contributors or maintainers need to follow. |
+| Bug | What you did, what you expected, and what happened. Include the LeanLib and Leantime versions if you know them. |
+| Improvement | What already works, where you ran into friction, and what would make it better. |
+| Feature | What you want to do that LeanLib cannot do today, and who else could use it. |
+| Documentation | Which passage or example you followed, where it lost you, and what you needed to know. |
+| Maintenance | Which test, dependency, tool, or workflow needs attention and why. |
+| Other | What you’d like to contribute and where the choices above fall short. |
 
-## 2. Make the change and update the guide it affects
+**If you came to report or propose something, you’re done.** Thank you. If you’d like to help implement it, continue below.
+
+## Implement a change
+
+Discuss your intended change on the relevant issue before starting. A sentence can be enough for a small correction. If someone already has a pull request (PR) for the same change, check in on that PR before duplicating the work. Start an independent change on a branch from the latest `master`, using a fork if you lack push access. If your work actually needs code from an unmerged PR, branch from it and name the prerequisite in your PR.
+
+### Make the change and update the affected guide
 
 Keep the change focused. Reuse existing interfaces where they fit. For host integration, check Leantime’s extension points first. If the change depends on a particular host route, form, or selector, explain that dependency and test it on the pinned Leantime host.
 
 Update the [README](README.md) for installation or user-visible behavior, the [plugin development guide](PLUGIN_DEVELOPMENT.md) for provider APIs and examples, and [Architecture](ARCHITECTURE.md) for changes to how LeanLib integrates with Leantime. If a command or workflow changes, update the [test guide](tests/README.md) or [release guide](RELEASING.md) alongside it.
 
+For documentation, follow the steps you changed as a reader would. Try the command or example and open the links. The automated checks can tell whether a linked file exists and whether the provider guide names the API versions in the code. A link to the right file can still land on a missing heading, and a command can still give the wrong result.
+
 Preserve supported routes, hooks, API versions, payloads, widget IDs, and saved layouts. Before breaking a public contract, identify who is affected and propose a migration. When a stored format changes, migrate existing data automatically. Test the upgrade with data saved by the previous version. Document any steps an operator or plugin author must take.
 
 For JavaScript or CSS changes, copy the updated files from `Assets/` to `dist/` byte for byte. When adding, removing, or renaming a file, update both asset manifest entries (`name` and `/name`). Check them with `node tests/runtime-assets-test.mjs`.
 
-## 3. Verify the change and make sure CI will exercise it
+### Verify the change
 
-Run the fast tests from the repository root with `php -d phar.readonly=0 tests/run.php`. For every new or changed behavior, add or update a test that GitHub Actions will run. For example, a PHP test named `tests/example.test.php` is picked up automatically. If the change depends on a browser, a database, or a package upgrade, exercise it in the matching [test or upgrade suite](tests/README.md). Update the workflow in the same PR if it needs new setup, a new command, or a change to which files trigger the job.
-
-For documentation, follow the steps you changed as a reader would. Try the command or example and open the links. The automated checks can tell whether a linked file exists and whether the provider guide names the API versions in the code. A link to the right file can still land on a missing heading, and a command can still give the wrong result.
+Run the fast tests from the repository root with `php -d phar.readonly=0 tests/run.php`. For a bug fix, add a test that fails on the original behavior and passes with the fix. For a new or changed feature, add or update a test that exercises it in GitHub Actions. For example, a PHP test named `tests/example.test.php` is picked up automatically. If the change depends on a browser, a database, or a package upgrade, exercise it in the matching [test or upgrade suite](tests/README.md). Update the workflow in the same PR if it needs new setup, a new command, or a change to which files trigger the job.
 
 For dependency updates, keep the test environment reproducible. The [smoke fixture](tests/smoke/compose.yaml) records exact container images by digest, and browser dependencies use a [lockfile](tests/smoke/package-lock.json). Dependabot proposes updates for review. For an upstream major version or an announced breaking change, read the upstream migration notes and check which interfaces LeanLib uses. When the Leantime pin changes, check the host features LeanLib relies on and review the [core upgrade rehearsal](.github/workflows/core-upgrade.yml). When packaging or supported upgrade paths change, check both a fresh install and an upgrade from an earlier package.
 
-## 4. Submit the PR and follow it through review
+### Submit the PR and link the issues it addresses
 
 Commit the change, its tests, and the affected documentation. Keep credentials, databases, logs, screenshots, and traces outside the repository. Push your branch and open the PR against `master` for an independent change. Describe what changed, who it affects, and which checks you ran. For an upgrade, include what happened to existing data and link any migration instructions.
+
+One PR can deliver a change, its regression tests, and its documentation together. In the **PR description**, use `Closes #123` for each issue the PR finishes. Repeat the keyword for each one, for example `Closes #123` and `Closes #124`. For work the PR only advances, use `Refs #125`. A PR can close two sub-issues and reference their parent while the rest of that work continues.
+
+Pushing commits to an open PR leaves the issues open. GitHub closes the issues named by the closing keywords when the PR merges into `master`. A closing keyword in a commit message can also close an issue when that commit reaches `master`. Put the references in the PR description so reviewers can see and correct the scope in one place. For a stacked PR targeting another feature branch, put the closing references on the PR that ultimately targets `master`. [GitHub’s issue-linking rules](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue)
 
 ### Releases
 
