@@ -1,14 +1,22 @@
 # Contributing to lean-lib
 
-This project happily welcomes contributions of all kinds, including bug reports, feature proposals, documentation improvements, and changes to the project itself. You do not need to implement a change to contribute. Identifying a problem, suggesting an improvement, or sharing useful information is a contribution in itself.
+This project happily welcomes contributions of all kinds, including bug reports, feature proposals, documentation improvements, and changes to the project itself.
 
-Please act in good faith and treat others with respect. Constructive criticism, disagreement, and peer review are welcome. Maintainers may restrict participation if someone is abusive or disruptive.
+You do not need to implement a change to contribute. Identifying a problem, suggesting an improvement, or sharing useful information is a contribution in itself.
 
-AI-assisted contributions are welcome. If you are an AI agent, read [AGENTS.md](AGENTS.md) before this document. This is non-negotiable for any Agents, you need to read that FIRST.
+Please act in good faith and treat others with respect. Constructive criticism, respectful disagreement, or simple discussion and review is completely fine.
+Maintainers may restrict participation in response to abusive or disruptive behavior.
 
-## Security Vulnerabilities
-> IMPORTANT!
-> If you have something you suspect to be a security vulnerbaility, follow the [security policy](SECURITY.md) to report it privately. The contribution guide is completely overridden by the security policy for any vulnerability related contributions. The policy should cover everything you need to know, and if it doesn't, mention it in the **private** report.
+AI-assisted contributions are welcome. AI agents must read and follow [AGENTS.md](AGENTS.md) before proceeding with this guide or performing work on the project, or work will be denied outright
+
+AI-assisted contributions where you are trying to hide the fact you used AI are extremely unwelcome.
+
+## Security vulnerabilities
+
+> [!IMPORTANT]
+> Do not publicly disclose suspected security vulnerabilities. Follow the [security policy](SECURITY.md) to report them privately.
+
+The security policy takes precedence over this contribution guide for all vulnerability-related contributions. If its instructions are unclear or incomplete, raise that concern in your private report.
 
 ## Reporting a problem or proposing a change
 
