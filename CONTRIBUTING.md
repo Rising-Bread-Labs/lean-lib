@@ -2,7 +2,7 @@
 
 This project happily welcomes contributions of all kinds, including bug reports, feature proposals, documentation improvements, and changes to the project itself. You do not need to implement a change to contribute. Identifying a problem, suggesting an improvement, or sharing useful information is a contribution in itself.
 
-Please act in good faith and treat others with respect. Constructive criticism, disagreement, and peer review are welcome. Maintainers may restrict participation if someone is abusive or disruptive. AI-assisted contributions are welcome too.
+Please act in good faith and treat others with respect. Constructive criticism, disagreement, and peer review are welcome. Maintainers may restrict participation if someone is abusive or disruptive. AI-assisted contributions are welcome. If you are an AI agent, read [AGENTS.md](AGENTS.md) before contributing.
 
 **Suspected security vulnerability?** Follow the [security policy](SECURITY.md) to report it privately and coordinate follow-up there.
 
