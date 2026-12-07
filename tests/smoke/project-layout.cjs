@@ -10,6 +10,10 @@ function todoTab(layout, zone, id) {
     return layout.locator(`[data-library-zone="${zone}"] > [data-widget-kind="tabs"][data-widget-id="${id}"]`);
 }
 
+function todoField(layout, zone, id) {
+    return layout.locator(`[data-library-zone="${zone}"] > [data-widget-kind="fields"][data-widget-id="${id}"]`);
+}
+
 function seedProjects(query) {
     query(`
         INSERT INTO zp_projects (name, clientId, state, hourBudget, dollarBudget, menuType, psettings, type)
@@ -47,6 +51,47 @@ async function saveViaUi(page, pathname, control) {
         control.press('Enter'),
     ]);
     expect(response.status()).toBe(200);
+}
+
+async function prepareUpgradeTodoLayout(page, query) {
+    const [project] = seedProjects(query);
+    const instance = page.locator(workspace);
+    await page.goto('/LeanLib/settings');
+    await expect(todoField(instance, 'main', 'status')).toBeVisible();
+    await saveViaUi(page, '/LeanLib/settings', todoField(instance, 'main', 'status').locator('[data-widget-park]'));
+    await page.reload();
+    await expect(todoField(instance, 'parked', 'status')).toBeVisible();
+
+    const layout = await openProjectLayout(page, project);
+    await expect(layout.locator(toggle)).not.toBeChecked();
+    await expect(todoField(layout, 'parked', 'status')).toHaveCount(1);
+    const projectSavePath = new URL(await layout.getAttribute('data-endpoint')).pathname;
+    await layout.locator(toggle).press('Space');
+    await todoField(layout, 'parked', 'status').locator('[data-widget-add]').press('Enter');
+    await expect(todoField(layout, 'main', 'status')).toBeVisible();
+    await saveViaUi(page, projectSavePath, layout.locator('[data-project-layout-save]'));
+    await openProjectLayout(page, project);
+    await expect(layout.locator(toggle)).toBeChecked();
+    await expect(todoField(layout, 'main', 'status')).toBeVisible();
+    return { project, projectSavePath };
+}
+
+async function verifyUpgradeTodoLayout(page, project, projectSavePath) {
+    const instance = page.locator(workspace);
+    await page.goto('/LeanLib/settings');
+    await expect(todoField(instance, 'parked', 'status')).toBeVisible();
+
+    const layout = await openProjectLayout(page, project);
+    await expect(layout.locator(toggle)).toBeChecked();
+    await expect(todoField(layout, 'main', 'status')).toBeVisible();
+    await Promise.all([
+        page.waitForEvent('framenavigated', {
+            predicate: (frame) => frame === page.mainFrame() && new URL(frame.url()).pathname === project,
+        }),
+        saveViaUi(page, projectSavePath, layout.locator('[data-project-layout-reset]')),
+    ]);
+    await expect(layout.locator(toggle)).not.toBeChecked();
+    await expect(todoField(layout, 'parked', 'status')).toHaveCount(1);
 }
 
 async function verifyProjectLayout(page, query) {
@@ -133,4 +178,4 @@ async function verifyProjectLayout(page, query) {
     await expect(first.locator(active)).toBeVisible();
 }
 
-module.exports = { verifyProjectLayout };
+module.exports = { prepareUpgradeTodoLayout, verifyProjectLayout, verifyUpgradeTodoLayout };
