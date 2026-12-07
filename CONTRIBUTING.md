@@ -1,18 +1,24 @@
-# Contributing to LeanLib
+# Contributing to lean-lib
 
 This project happily welcomes contributions of all kinds, including bug reports, feature proposals, documentation improvements, and changes to the project itself. You do not need to implement a change to contribute. Identifying a problem, suggesting an improvement, or sharing useful information is a contribution in itself.
 
-Please act in good faith and treat others with respect. Constructive criticism, disagreement, and peer review are welcome. Maintainers may restrict participation if someone is abusive or disruptive. AI-assisted contributions are welcome. If you are an AI agent, read [AGENTS.md](AGENTS.md) before contributing.
+Please act in good faith and treat others with respect. Constructive criticism, disagreement, and peer review are welcome. Maintainers may restrict participation if someone is abusive or disruptive.
 
-**Suspected security vulnerability?** Follow the [security policy](SECURITY.md) to report it privately and coordinate follow-up there.
+AI-assisted contributions are welcome. If you are an AI agent, read [AGENTS.md](AGENTS.md) before this document. This is non-negotiable for any Agents, you need to read that FIRST.
 
-## Report a problem or propose a change
+## Security Vulnerabilities
+> IMPORTANT!
+> If you have something you suspect to be a security vulnerbaility, follow the [security policy](SECURITY.md) to report it privately. The contribution guide is completely overridden by the security policy for any vulnerability related contributions. The policy should cover everything you need to know, and if it doesn't, mention it in the **private** report.
 
-Search the [open issues](https://github.com/Rising-Bread-Labs/lean-lib/issues) first. If someone has already reported the same thing, add what you learned to that thread. If a closed issue needs another look, comment there, tag a maintainer, and explain what changed. For a new problem related to an old one, open a new issue and link the earlier discussion.
+## Reporting a problem or proposing a change
 
-When you [open an issue](https://github.com/Rising-Bread-Labs/lean-lib/issues/new/choose), choose the description below that fits best. If you see a blank form, use that description in your opening sentence.
+Search the [open issues](https://github.com/Rising-Bread-Labs/lean-lib/issues) first. If someone has already reported the same thing, add what you learned to that thread. If a closed issue needs another look, thanks for noticing! Comment there, tag a maintainer, and explain why you believe it needs to be re-opened.
 
-| Kind of contribution | What to tell us |
+For a new problem related to an old one, open a new issue and link the earlier discussion. For a new problem that hasn't been discussed before, with no previously relevant issues, open a new issue.
+
+When you [open a new issue](https://github.com/Rising-Bread-Labs/lean-lib/issues/new/choose), choose the category below that fits best. Choose the linked category to jump right to that report's form. FLAGGED FOR LATER -- Possibly make the table fully say what would be on the forms, but in more plain english, so they can truly assess what needs to be known without loading a new page.
+
+| Category | What to tell us |
 | --- | --- |
 | Bug | What you did, what you expected, and what happened. Include the LeanLib and Leantime versions if you know them. |
 | Improvement | What already works, where you ran into friction, and what would make it better. |
@@ -21,15 +27,16 @@ When you [open an issue](https://github.com/Rising-Bread-Labs/lean-lib/issues/ne
 | Maintenance | Which test, dependency, tool, or workflow needs attention and why. |
 | Other | What you’d like to contribute and where the choices above fall short. |
 
-**If you came to report or propose something, you’re done.** Thank you. If you’d like to help implement it, continue below.
+**If you came to report or propose something, you’re done after submitting the relevant forms.** Thank you for taking the time!
+*If you’d like to help implement it, continue below.*
 
-## Implement a change
+## Implementing a change
 
-To change LeanLib’s code, tests, or documentation, submit a GitHub pull request (PR). Start on the relevant issue and say what you want to change. A sentence pointing out the wrong command and its replacement can be enough for a small documentation fix. If someone has already opened a PR for the same work, offer your correction or test case there.
+To submit a change to lean-lib’s code, tests, documentation, or really anything publically available in the repo, submit a GitHub pull request (PR)!
 
-Start your branch from the latest `master`, using a fork if you lack push access. If you need a change from an unmerged PR, you can wait for it to merge or branch from it and link that prerequisite in your PR.
+Start your branch from the latest `master`, using a fork if you lack push access. If you need a change from an unmerged PR, you can wait for it to merge or branch from it and link that prerequisite in your PR. If your PR is directly for the PR's branch, you *may* make a PR to merge into that branch. --FLAGGED NOT SURE HOW TO HANDLE THIS EDGE CASE YET. HM.
 
-### Make the change and update the affected guide
+### Make the change and update the affected guide -- FLAGGED OVERSIMPLIFIED SECTION NOT DONE PAST THIS POINT
 
 Keep the change focused. Reuse existing interfaces where they fit. For host integration, check Leantime’s extension points first. If the change depends on a particular host route, form, or selector, explain that dependency and test it on the pinned Leantime host.
 
